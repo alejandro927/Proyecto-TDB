@@ -225,10 +225,7 @@ CREATE TABLE extras (
     CONSTRAINT ck_extras_version  CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
 
--- 9. factura_extras  
--- PK compuesta (factura_id, extra_id). La renta base de la unidad se
--- registra como una línea con un extra de categoría 'Renta'.
--- incluye_impuesto = TRUE significa que a esa línea SÍ se le cobra ISV
+-- 9. factura_extras
 
 CREATE TABLE factura_extras (
     factura_id            INT           NOT NULL,

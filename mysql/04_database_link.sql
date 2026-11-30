@@ -1,5 +1,5 @@
--- revisiones de MySQL para el link de Oracle
--- datos de conexion:
+-- revisiones de MySQL para el link de oracle
+-- datos de la conexion:
 --   host:      129.146.55.161
 --   puerto:    3306
 --   base:      flotamax
@@ -9,12 +9,6 @@
 
 SET NAMES utf8mb4;
 
-
--- 1. CONFIGURACION EN LA NUBE
--- dato interesante: si cambia la IP de su VM hay que cambiar la regla en Oracle Cloud
-
-
--- 2. REVISAR QUE MYSQL ESTE LISTO
 SELECT VERSION() AS version_mysql;
 
 SHOW VARIABLES WHERE Variable_name IN
@@ -29,13 +23,14 @@ SHOW GRANTS FOR 'repl_mysql'@'%';
 SHOW VARIABLES WHERE Variable_name IN ('auto_increment_increment', 'auto_increment_offset');
 
 
--- 3. TABLA QUE USA ORACLE PARA LA PRUEBA (centro 9998)
+-- 3. TABLA QUE USA ORACLE PARA LA PRUEBA
 USE flotamax;
 
 SELECT centro_id, nombre_centro, municipio, pais_operacion, categoria, capacidad_maxima,
        version_registro, fecha_ultima_mod_utc, eliminado
 FROM   centros_operacion
 ORDER  BY centro_id;
+
 
 
 -- 4. REVISAR LO QUE HIZO ORACLE
@@ -56,12 +51,4 @@ AND    s.VARIABLE_NAME IN ('Ssl_cipher', 'Ssl_version');
 -- despues de que Oracle lo borre, tiene que dar 0
 SELECT COUNT(*) AS debe_ser_cero FROM centros_operacion WHERE centro_id = 9998;
 
--- IMPORTANTE: correr siempre al final, si no el siguiente centro sale 10000
 ALTER TABLE centros_operacion AUTO_INCREMENT = 1;
-
-
--- 5. posibles errores de conexion
--- Access denied            -> password mal o IP no permitida
--- insecure transport       -> Oracle se conecto sin SSL
--- Can't connect (timeout)  -> puerto 3306 cerrado o cambio la IP
--- command denied           -> falta el GRANT (final del 02_tablas.sql)

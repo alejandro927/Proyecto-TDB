@@ -4,10 +4,6 @@ CREATE DATABASE IF NOT EXISTS flotamax
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_0900_ai_ci;
 -- 2. Estrategia de identificadores: rangos por nodo (PARES en MySQL)
--- auto_increment_increment = 2 -> los ids avanzan de 2 en 2
--- auto_increment_offset    = 2 -> el primer id es 2
--- Resultado: 2, 4, 6, 8...
--- Así los dos motores insertan al mismo tiempo sin chocar
 SET PERSIST auto_increment_increment = 2;
 SET PERSIST auto_increment_offset    = 2;
 
@@ -22,9 +18,6 @@ CREATE USER IF NOT EXISTS 'flotamax_app'@'%'
 CREATE USER IF NOT EXISTS 'repl_mysql'@'%'
   IDENTIFIED BY 'Repl#MySQL2026'
   REQUIRE SSL;
-
--- Nota sobre el host '%': permite conectarse desde cualquier IP. Cuando
--- este la IP fija del servidor Oracle se cambia
 
 -- 5. Verificación
 SELECT user, host, ssl_type
