@@ -1,20 +1,57 @@
--- 06_triggers_bitacora.sql
-
+-- =====================================================================
+-- 06_triggers_bitacora.sql  -  FlotaMax (MySQL)
+-- Triggers que llenan bitacora_replicacion en las 10 tablas.
+-- Ejecutar despues de 05_bitacora.sql, con un usuario que pueda crear
+-- funciones, procedimientos y triggers (sera el DEFINER).
+--
+-- Por tabla hay 4 triggers:
+--   BEFORE UPDATE : sube version_registro y fecha_ultima_mod_utc cuando
+--                   cambia una columna de negocio (no si viene de Oracle)
+--   AFTER INSERT / AFTER UPDATE / AFTER DELETE : escriben en la bitacora
+--
+-- Prevencion de replicacion circular:
+--   USER() devuelve el usuario que se conecto. Dentro de un trigger o de un
+--   procedimiento SQL SECURITY DEFINER, CURRENT_USER() devolveria al DEFINER,
+--   por eso no se usa. Si el cambio lo hizo repl_mysql (el job de Oracle por
+--   el database link) no se registra y no se toca la version: se conserva la
+--   version que trae Oracle.
+--
+-- columnas_modificadas: solo columnas de negocio y "eliminado". No van la
+-- PK ni version_registro ni fecha_ultima_mod_utc, para que el job aplique
+-- en el destino solo lo que de verdad cambio.
+--
+-- id_transaccion:
+--   1) Si un procedimiento de negocio (activar_contrato, finalizar_contrato,
+--      trasladar_vehiculo, facturar_contrato) dejo @id_transaccion, se usa
+--      ese. El procedimiento debe ponerlo en NULL al terminar (y al fallar).
+--   2) Si no, se agrupa por la transaccion activa de la sesion leyendo
+--      performance_schema.events_transactions_current.
+--   3) Si performance_schema no esta disponible, cada cambio es su propia
+--      transaccion de un solo evento.
+--
+-- ARCHIVO GENERADO: si cambia el esquema (adenda de la semana 6) se
+-- actualiza la lista de columnas y se vuelve a generar.
+-- =====================================================================
 SET NAMES utf8mb4;
 USE flotamax;
 
-
--- 1. procedimiento auxiliar para registrar en la bitacora de rp
--- Todos los triggers llaman a este procedimiento, asi la logica de
--- la bitacora esta en un solo lugar.
---   * USER() devuelve el usuario que se conecto (dentro de un trigger
---     CURRENT_USER() devolveria el dueno del trigger, por eso no se usa).
---   * id_transaccion: todos los cambios de una misma transaccion
---     comparten el mismo UUID, y "secuencia" lleva su orden.
+DROP FUNCTION  IF EXISTS fn_es_replicacion;
 DROP PROCEDURE IF EXISTS sp_bitacora_registrar;
 
 DELIMITER $$
 
+-- ---------------------------------------------------------------------
+-- 1. FUNCION: el cambio viene del job de replicacion?
+-- ---------------------------------------------------------------------
+CREATE FUNCTION fn_es_replicacion() RETURNS BOOLEAN
+NOT DETERMINISTIC NO SQL
+    RETURN SUBSTRING_INDEX(USER(), '@', 1) = 'repl_mysql'$$
+
+
+-- ---------------------------------------------------------------------
+-- 2. PROCEDIMIENTO AUXILIAR: todos los triggers AFTER lo llaman, asi la
+-- logica de la bitacora esta en un solo lugar.
+-- ---------------------------------------------------------------------
 CREATE PROCEDURE sp_bitacora_registrar(
     IN p_tabla          VARCHAR(30),
     IN p_id_registro    VARCHAR(30),
@@ -28,30 +65,42 @@ CREATE PROCEDURE sp_bitacora_registrar(
 SQL SECURITY DEFINER
 registrar: BEGIN
     DECLARE v_usuario  VARCHAR(100) DEFAULT USER();
-    DECLARE v_trx      VARCHAR(60);
+    DECLARE v_trx      VARCHAR(60)  DEFAULT NULL;
 
     -- anti replicacion circular: lo que viene de Oracle no se registra
-    IF SUBSTRING_INDEX(v_usuario, '@', 1) = 'repl_mysql'
-       OR IFNULL(@replicacion_en_curso, 0) = 1 THEN
+    IF fn_es_replicacion() THEN
         LEAVE registrar;
     END IF;
 
-    -- un UPDATE que no cambio ninguna columna no se registra
+    -- un UPDATE que no cambio ninguna columna de negocio no se registra
     IF p_operacion = 'UPDATE' AND (p_columnas IS NULL OR p_columnas = '[]') THEN
         LEAVE registrar;
     END IF;
 
     -- agrupar por transaccion
-    SET v_trx = (SELECT CONCAT(THREAD_ID, '-', EVENT_ID)
-                 FROM   performance_schema.events_transactions_current
-                 WHERE  THREAD_ID = PS_CURRENT_THREAD_ID()
-                 AND    STATE = 'ACTIVE'
-                 LIMIT  1);
-
-    IF v_trx IS NULL OR v_trx <> IFNULL(@bitacora_trx_innodb, '') THEN
-        SET @bitacora_trx_innodb = v_trx;
-        SET @bitacora_id_transaccion = UUID();
-        SET @bitacora_secuencia = 0;
+    IF @id_transaccion IS NOT NULL THEN
+        -- 1) lo dejo un procedimiento de negocio
+        IF @id_transaccion <> IFNULL(@bitacora_id_transaccion, '') THEN
+            SET @bitacora_id_transaccion = @id_transaccion;
+            SET @bitacora_secuencia      = 0;
+        END IF;
+        SET @bitacora_trx_innodb = NULL;
+    ELSE
+        -- 2) transaccion activa de la sesion (si performance_schema la da)
+        BEGIN
+            DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET v_trx = NULL;
+            SET v_trx = (SELECT CONCAT(THREAD_ID, '-', EVENT_ID)
+                         FROM   performance_schema.events_transactions_current
+                         WHERE  THREAD_ID = PS_CURRENT_THREAD_ID()
+                         AND    STATE = 'ACTIVE'
+                         LIMIT  1);
+        END;
+        -- 3) sin dato, o transaccion nueva: UUID nuevo
+        IF v_trx IS NULL OR v_trx <> IFNULL(@bitacora_trx_innodb, '') THEN
+            SET @bitacora_trx_innodb     = v_trx;
+            SET @bitacora_id_transaccion = UUID();
+            SET @bitacora_secuencia      = 0;
+        END IF;
     END IF;
     SET @bitacora_secuencia = @bitacora_secuencia + 1;
 
@@ -69,12 +118,35 @@ registrar: BEGIN
 END registrar$$
 
 
--- 2. TRIGGERS (AFTER INSERT / AFTER UPDATE / AFTER DELETE por cada tabla)
+-- ---------------------------------------------------------------------
+-- 3. TRIGGERS POR TABLA
+-- ---------------------------------------------------------------------
 
--- 2.1 clientes_flota
+-- 3.1 clientes_flota
+DROP TRIGGER IF EXISTS trg_ver_clientes_flota_bu$$
 DROP TRIGGER IF EXISTS trg_bit_clientes_flota_ai$$
 DROP TRIGGER IF EXISTS trg_bit_clientes_flota_au$$
 DROP TRIGGER IF EXISTS trg_bit_clientes_flota_ad$$
+
+CREATE TRIGGER trg_ver_clientes_flota_bu
+BEFORE UPDATE ON clientes_flota
+FOR EACH ROW
+BEGIN
+    IF NOT fn_es_replicacion()
+       AND (NOT (OLD.nombre_cliente <=> NEW.nombre_cliente)
+           OR NOT (OLD.tipo_doc <=> NEW.tipo_doc)
+           OR NOT (OLD.documento <=> NEW.documento)
+           OR NOT (OLD.telefono_contacto <=> NEW.telefono_contacto)
+           OR NOT (OLD.email <=> NEW.email)
+           OR NOT (OLD.pais <=> NEW.pais)
+           OR NOT (OLD.licencia_valida <=> NEW.licencia_valida)
+           OR NOT (OLD.es_corporativo <=> NEW.es_corporativo)
+           OR NOT (OLD.fecha_alta <=> NEW.fecha_alta)
+           OR NOT (OLD.eliminado <=> NEW.eliminado)) THEN
+        SET NEW.version_registro     = OLD.version_registro + 1,
+            NEW.fecha_ultima_mod_utc = UTC_TIMESTAMP(6);
+    END IF;
+END$$
 
 CREATE TRIGGER trg_bit_clientes_flota_ai
 AFTER INSERT ON clientes_flota
@@ -107,7 +179,6 @@ BEGIN
     CALL sp_bitacora_registrar(
         'clientes_flota', NEW.cliente_id, 'UPDATE',
         CONCAT('[', CONCAT_WS(',',
-            IF(NOT (OLD.cliente_id <=> NEW.cliente_id), '"cliente_id"', NULL),
             IF(NOT (OLD.nombre_cliente <=> NEW.nombre_cliente), '"nombre_cliente"', NULL),
             IF(NOT (OLD.tipo_doc <=> NEW.tipo_doc), '"tipo_doc"', NULL),
             IF(NOT (OLD.documento <=> NEW.documento), '"documento"', NULL),
@@ -117,8 +188,6 @@ BEGIN
             IF(NOT (OLD.licencia_valida <=> NEW.licencia_valida), '"licencia_valida"', NULL),
             IF(NOT (OLD.es_corporativo <=> NEW.es_corporativo), '"es_corporativo"', NULL),
             IF(NOT (OLD.fecha_alta <=> NEW.fecha_alta), '"fecha_alta"', NULL),
-            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
-            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('cliente_id', OLD.cliente_id,
             'nombre_cliente', OLD.nombre_cliente,
@@ -173,10 +242,27 @@ BEGIN
         OLD.version_registro, NULL);
 END$$
 
--- 2.2 centros_operacion
+-- 3.2 centros_operacion
+DROP TRIGGER IF EXISTS trg_ver_centros_operacion_bu$$
 DROP TRIGGER IF EXISTS trg_bit_centros_operacion_ai$$
 DROP TRIGGER IF EXISTS trg_bit_centros_operacion_au$$
 DROP TRIGGER IF EXISTS trg_bit_centros_operacion_ad$$
+
+CREATE TRIGGER trg_ver_centros_operacion_bu
+BEFORE UPDATE ON centros_operacion
+FOR EACH ROW
+BEGIN
+    IF NOT fn_es_replicacion()
+       AND (NOT (OLD.nombre_centro <=> NEW.nombre_centro)
+           OR NOT (OLD.municipio <=> NEW.municipio)
+           OR NOT (OLD.pais_operacion <=> NEW.pais_operacion)
+           OR NOT (OLD.categoria <=> NEW.categoria)
+           OR NOT (OLD.capacidad_maxima <=> NEW.capacidad_maxima)
+           OR NOT (OLD.eliminado <=> NEW.eliminado)) THEN
+        SET NEW.version_registro     = OLD.version_registro + 1,
+            NEW.fecha_ultima_mod_utc = UTC_TIMESTAMP(6);
+    END IF;
+END$$
 
 CREATE TRIGGER trg_bit_centros_operacion_ai
 AFTER INSERT ON centros_operacion
@@ -205,14 +291,11 @@ BEGIN
     CALL sp_bitacora_registrar(
         'centros_operacion', NEW.centro_id, 'UPDATE',
         CONCAT('[', CONCAT_WS(',',
-            IF(NOT (OLD.centro_id <=> NEW.centro_id), '"centro_id"', NULL),
             IF(NOT (OLD.nombre_centro <=> NEW.nombre_centro), '"nombre_centro"', NULL),
             IF(NOT (OLD.municipio <=> NEW.municipio), '"municipio"', NULL),
             IF(NOT (OLD.pais_operacion <=> NEW.pais_operacion), '"pais_operacion"', NULL),
             IF(NOT (OLD.categoria <=> NEW.categoria), '"categoria"', NULL),
             IF(NOT (OLD.capacidad_maxima <=> NEW.capacidad_maxima), '"capacidad_maxima"', NULL),
-            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
-            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('centro_id', OLD.centro_id,
             'nombre_centro', OLD.nombre_centro,
@@ -255,10 +338,27 @@ BEGIN
         OLD.version_registro, NULL);
 END$$
 
--- 2.3 tipos_vehiculo
+-- 3.3 tipos_vehiculo
+DROP TRIGGER IF EXISTS trg_ver_tipos_vehiculo_bu$$
 DROP TRIGGER IF EXISTS trg_bit_tipos_vehiculo_ai$$
 DROP TRIGGER IF EXISTS trg_bit_tipos_vehiculo_au$$
 DROP TRIGGER IF EXISTS trg_bit_tipos_vehiculo_ad$$
+
+CREATE TRIGGER trg_ver_tipos_vehiculo_bu
+BEFORE UPDATE ON tipos_vehiculo
+FOR EACH ROW
+BEGIN
+    IF NOT fn_es_replicacion()
+       AND (NOT (OLD.fabricante <=> NEW.fabricante)
+           OR NOT (OLD.linea <=> NEW.linea)
+           OR NOT (OLD.segmento <=> NEW.segmento)
+           OR NOT (OLD.pasajeros <=> NEW.pasajeros)
+           OR NOT (OLD.tarifa_dia_usd <=> NEW.tarifa_dia_usd)
+           OR NOT (OLD.eliminado <=> NEW.eliminado)) THEN
+        SET NEW.version_registro     = OLD.version_registro + 1,
+            NEW.fecha_ultima_mod_utc = UTC_TIMESTAMP(6);
+    END IF;
+END$$
 
 CREATE TRIGGER trg_bit_tipos_vehiculo_ai
 AFTER INSERT ON tipos_vehiculo
@@ -287,14 +387,11 @@ BEGIN
     CALL sp_bitacora_registrar(
         'tipos_vehiculo', NEW.tipo_id, 'UPDATE',
         CONCAT('[', CONCAT_WS(',',
-            IF(NOT (OLD.tipo_id <=> NEW.tipo_id), '"tipo_id"', NULL),
             IF(NOT (OLD.fabricante <=> NEW.fabricante), '"fabricante"', NULL),
             IF(NOT (OLD.linea <=> NEW.linea), '"linea"', NULL),
             IF(NOT (OLD.segmento <=> NEW.segmento), '"segmento"', NULL),
             IF(NOT (OLD.pasajeros <=> NEW.pasajeros), '"pasajeros"', NULL),
             IF(NOT (OLD.tarifa_dia_usd <=> NEW.tarifa_dia_usd), '"tarifa_dia_usd"', NULL),
-            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
-            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('tipo_id', OLD.tipo_id,
             'fabricante', OLD.fabricante,
@@ -337,10 +434,29 @@ BEGIN
         OLD.version_registro, NULL);
 END$$
 
--- 2.4 unidades
+-- 3.4 unidades
+DROP TRIGGER IF EXISTS trg_ver_unidades_bu$$
 DROP TRIGGER IF EXISTS trg_bit_unidades_ai$$
 DROP TRIGGER IF EXISTS trg_bit_unidades_au$$
 DROP TRIGGER IF EXISTS trg_bit_unidades_ad$$
+
+CREATE TRIGGER trg_ver_unidades_bu
+BEFORE UPDATE ON unidades
+FOR EACH ROW
+BEGIN
+    IF NOT fn_es_replicacion()
+       AND (NOT (OLD.placa <=> NEW.placa)
+           OR NOT (OLD.vin <=> NEW.vin)
+           OR NOT (OLD.tipo_id <=> NEW.tipo_id)
+           OR NOT (OLD.anio_fabricacion <=> NEW.anio_fabricacion)
+           OR NOT (OLD.odometro_km <=> NEW.odometro_km)
+           OR NOT (OLD.es_automatico <=> NEW.es_automatico)
+           OR NOT (OLD.estado <=> NEW.estado)
+           OR NOT (OLD.eliminado <=> NEW.eliminado)) THEN
+        SET NEW.version_registro     = OLD.version_registro + 1,
+            NEW.fecha_ultima_mod_utc = UTC_TIMESTAMP(6);
+    END IF;
+END$$
 
 CREATE TRIGGER trg_bit_unidades_ai
 AFTER INSERT ON unidades
@@ -371,7 +487,6 @@ BEGIN
     CALL sp_bitacora_registrar(
         'unidades', NEW.unidad_id, 'UPDATE',
         CONCAT('[', CONCAT_WS(',',
-            IF(NOT (OLD.unidad_id <=> NEW.unidad_id), '"unidad_id"', NULL),
             IF(NOT (OLD.placa <=> NEW.placa), '"placa"', NULL),
             IF(NOT (OLD.vin <=> NEW.vin), '"vin"', NULL),
             IF(NOT (OLD.tipo_id <=> NEW.tipo_id), '"tipo_id"', NULL),
@@ -379,8 +494,6 @@ BEGIN
             IF(NOT (OLD.odometro_km <=> NEW.odometro_km), '"odometro_km"', NULL),
             IF(NOT (OLD.es_automatico <=> NEW.es_automatico), '"es_automatico"', NULL),
             IF(NOT (OLD.estado <=> NEW.estado), '"estado"', NULL),
-            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
-            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('unidad_id', OLD.unidad_id,
             'placa', OLD.placa,
@@ -429,10 +542,26 @@ BEGIN
         OLD.version_registro, NULL);
 END$$
 
--- 2.5 posicion_flota
+-- 3.5 posicion_flota
+DROP TRIGGER IF EXISTS trg_ver_posicion_flota_bu$$
 DROP TRIGGER IF EXISTS trg_bit_posicion_flota_ai$$
 DROP TRIGGER IF EXISTS trg_bit_posicion_flota_au$$
 DROP TRIGGER IF EXISTS trg_bit_posicion_flota_ad$$
+
+CREATE TRIGGER trg_ver_posicion_flota_bu
+BEFORE UPDATE ON posicion_flota
+FOR EACH ROW
+BEGIN
+    IF NOT fn_es_replicacion()
+       AND (NOT (OLD.unidad_id <=> NEW.unidad_id)
+           OR NOT (OLD.centro_id <=> NEW.centro_id)
+           OR NOT (OLD.combustible <=> NEW.combustible)
+           OR NOT (OLD.fecha_modificacion <=> NEW.fecha_modificacion)
+           OR NOT (OLD.eliminado <=> NEW.eliminado)) THEN
+        SET NEW.version_registro     = OLD.version_registro + 1,
+            NEW.fecha_ultima_mod_utc = UTC_TIMESTAMP(6);
+    END IF;
+END$$
 
 CREATE TRIGGER trg_bit_posicion_flota_ai
 AFTER INSERT ON posicion_flota
@@ -460,13 +589,10 @@ BEGIN
     CALL sp_bitacora_registrar(
         'posicion_flota', NEW.posicion_id, 'UPDATE',
         CONCAT('[', CONCAT_WS(',',
-            IF(NOT (OLD.posicion_id <=> NEW.posicion_id), '"posicion_id"', NULL),
             IF(NOT (OLD.unidad_id <=> NEW.unidad_id), '"unidad_id"', NULL),
             IF(NOT (OLD.centro_id <=> NEW.centro_id), '"centro_id"', NULL),
             IF(NOT (OLD.combustible <=> NEW.combustible), '"combustible"', NULL),
             IF(NOT (OLD.fecha_modificacion <=> NEW.fecha_modificacion), '"fecha_modificacion"', NULL),
-            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
-            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('posicion_id', OLD.posicion_id,
             'unidad_id', OLD.unidad_id,
@@ -506,10 +632,30 @@ BEGIN
         OLD.version_registro, NULL);
 END$$
 
--- 2.6 contratos
+-- 3.6 contratos
+DROP TRIGGER IF EXISTS trg_ver_contratos_bu$$
 DROP TRIGGER IF EXISTS trg_bit_contratos_ai$$
 DROP TRIGGER IF EXISTS trg_bit_contratos_au$$
 DROP TRIGGER IF EXISTS trg_bit_contratos_ad$$
+
+CREATE TRIGGER trg_ver_contratos_bu
+BEFORE UPDATE ON contratos
+FOR EACH ROW
+BEGIN
+    IF NOT fn_es_replicacion()
+       AND (NOT (OLD.cliente_id <=> NEW.cliente_id)
+           OR NOT (OLD.unidad_id <=> NEW.unidad_id)
+           OR NOT (OLD.centro_salida <=> NEW.centro_salida)
+           OR NOT (OLD.centro_retorno <=> NEW.centro_retorno)
+           OR NOT (OLD.fecha_salida <=> NEW.fecha_salida)
+           OR NOT (OLD.fecha_retorno <=> NEW.fecha_retorno)
+           OR NOT (OLD.estatus <=> NEW.estatus)
+           OR NOT (OLD.nivel_prioridad <=> NEW.nivel_prioridad)
+           OR NOT (OLD.eliminado <=> NEW.eliminado)) THEN
+        SET NEW.version_registro     = OLD.version_registro + 1,
+            NEW.fecha_ultima_mod_utc = UTC_TIMESTAMP(6);
+    END IF;
+END$$
 
 CREATE TRIGGER trg_bit_contratos_ai
 AFTER INSERT ON contratos
@@ -541,7 +687,6 @@ BEGIN
     CALL sp_bitacora_registrar(
         'contratos', NEW.contrato_id, 'UPDATE',
         CONCAT('[', CONCAT_WS(',',
-            IF(NOT (OLD.contrato_id <=> NEW.contrato_id), '"contrato_id"', NULL),
             IF(NOT (OLD.cliente_id <=> NEW.cliente_id), '"cliente_id"', NULL),
             IF(NOT (OLD.unidad_id <=> NEW.unidad_id), '"unidad_id"', NULL),
             IF(NOT (OLD.centro_salida <=> NEW.centro_salida), '"centro_salida"', NULL),
@@ -550,8 +695,6 @@ BEGIN
             IF(NOT (OLD.fecha_retorno <=> NEW.fecha_retorno), '"fecha_retorno"', NULL),
             IF(NOT (OLD.estatus <=> NEW.estatus), '"estatus"', NULL),
             IF(NOT (OLD.nivel_prioridad <=> NEW.nivel_prioridad), '"nivel_prioridad"', NULL),
-            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
-            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('contrato_id', OLD.contrato_id,
             'cliente_id', OLD.cliente_id,
@@ -603,10 +746,28 @@ BEGIN
         OLD.version_registro, NULL);
 END$$
 
--- 2.7 facturas
+-- 3.7 facturas
+DROP TRIGGER IF EXISTS trg_ver_facturas_bu$$
 DROP TRIGGER IF EXISTS trg_bit_facturas_ai$$
 DROP TRIGGER IF EXISTS trg_bit_facturas_au$$
 DROP TRIGGER IF EXISTS trg_bit_facturas_ad$$
+
+CREATE TRIGGER trg_ver_facturas_bu
+BEFORE UPDATE ON facturas
+FOR EACH ROW
+BEGIN
+    IF NOT fn_es_replicacion()
+       AND (NOT (OLD.contrato_id <=> NEW.contrato_id)
+           OR NOT (OLD.fecha <=> NEW.fecha)
+           OR NOT (OLD.subtotal_usd <=> NEW.subtotal_usd)
+           OR NOT (OLD.impuesto_usd <=> NEW.impuesto_usd)
+           OR NOT (OLD.monto_total_usd <=> NEW.monto_total_usd)
+           OR NOT (OLD.comentarios <=> NEW.comentarios)
+           OR NOT (OLD.eliminado <=> NEW.eliminado)) THEN
+        SET NEW.version_registro     = OLD.version_registro + 1,
+            NEW.fecha_ultima_mod_utc = UTC_TIMESTAMP(6);
+    END IF;
+END$$
 
 CREATE TRIGGER trg_bit_facturas_ai
 AFTER INSERT ON facturas
@@ -636,15 +797,12 @@ BEGIN
     CALL sp_bitacora_registrar(
         'facturas', NEW.factura_id, 'UPDATE',
         CONCAT('[', CONCAT_WS(',',
-            IF(NOT (OLD.factura_id <=> NEW.factura_id), '"factura_id"', NULL),
             IF(NOT (OLD.contrato_id <=> NEW.contrato_id), '"contrato_id"', NULL),
             IF(NOT (OLD.fecha <=> NEW.fecha), '"fecha"', NULL),
             IF(NOT (OLD.subtotal_usd <=> NEW.subtotal_usd), '"subtotal_usd"', NULL),
             IF(NOT (OLD.impuesto_usd <=> NEW.impuesto_usd), '"impuesto_usd"', NULL),
             IF(NOT (OLD.monto_total_usd <=> NEW.monto_total_usd), '"monto_total_usd"', NULL),
             IF(NOT (OLD.comentarios <=> NEW.comentarios), '"comentarios"', NULL),
-            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
-            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('factura_id', OLD.factura_id,
             'contrato_id', OLD.contrato_id,
@@ -690,10 +848,26 @@ BEGIN
         OLD.version_registro, NULL);
 END$$
 
--- 2.8 extras
+-- 3.8 extras
+DROP TRIGGER IF EXISTS trg_ver_extras_bu$$
 DROP TRIGGER IF EXISTS trg_bit_extras_ai$$
 DROP TRIGGER IF EXISTS trg_bit_extras_au$$
 DROP TRIGGER IF EXISTS trg_bit_extras_ad$$
+
+CREATE TRIGGER trg_ver_extras_bu
+BEFORE UPDATE ON extras
+FOR EACH ROW
+BEGIN
+    IF NOT fn_es_replicacion()
+       AND (NOT (OLD.detalle <=> NEW.detalle)
+           OR NOT (OLD.costo_dia_usd <=> NEW.costo_dia_usd)
+           OR NOT (OLD.autorizacion_previa <=> NEW.autorizacion_previa)
+           OR NOT (OLD.categoria <=> NEW.categoria)
+           OR NOT (OLD.eliminado <=> NEW.eliminado)) THEN
+        SET NEW.version_registro     = OLD.version_registro + 1,
+            NEW.fecha_ultima_mod_utc = UTC_TIMESTAMP(6);
+    END IF;
+END$$
 
 CREATE TRIGGER trg_bit_extras_ai
 AFTER INSERT ON extras
@@ -721,13 +895,10 @@ BEGIN
     CALL sp_bitacora_registrar(
         'extras', NEW.extra_id, 'UPDATE',
         CONCAT('[', CONCAT_WS(',',
-            IF(NOT (OLD.extra_id <=> NEW.extra_id), '"extra_id"', NULL),
             IF(NOT (OLD.detalle <=> NEW.detalle), '"detalle"', NULL),
             IF(NOT (OLD.costo_dia_usd <=> NEW.costo_dia_usd), '"costo_dia_usd"', NULL),
             IF(NOT (OLD.autorizacion_previa <=> NEW.autorizacion_previa), '"autorizacion_previa"', NULL),
             IF(NOT (OLD.categoria <=> NEW.categoria), '"categoria"', NULL),
-            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
-            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('extra_id', OLD.extra_id,
             'detalle', OLD.detalle,
@@ -767,10 +938,25 @@ BEGIN
         OLD.version_registro, NULL);
 END$$
 
--- 2.9 factura_extras
+-- 3.9 factura_extras
+DROP TRIGGER IF EXISTS trg_ver_factura_extras_bu$$
 DROP TRIGGER IF EXISTS trg_bit_factura_extras_ai$$
 DROP TRIGGER IF EXISTS trg_bit_factura_extras_au$$
 DROP TRIGGER IF EXISTS trg_bit_factura_extras_ad$$
+
+CREATE TRIGGER trg_ver_factura_extras_bu
+BEFORE UPDATE ON factura_extras
+FOR EACH ROW
+BEGIN
+    IF NOT fn_es_replicacion()
+       AND (NOT (OLD.dias <=> NEW.dias)
+           OR NOT (OLD.subtotal_usd <=> NEW.subtotal_usd)
+           OR NOT (OLD.incluye_impuesto <=> NEW.incluye_impuesto)
+           OR NOT (OLD.eliminado <=> NEW.eliminado)) THEN
+        SET NEW.version_registro     = OLD.version_registro + 1,
+            NEW.fecha_ultima_mod_utc = UTC_TIMESTAMP(6);
+    END IF;
+END$$
 
 CREATE TRIGGER trg_bit_factura_extras_ai
 AFTER INSERT ON factura_extras
@@ -798,13 +984,9 @@ BEGIN
     CALL sp_bitacora_registrar(
         'factura_extras', CONCAT(NEW.factura_id, '-', NEW.extra_id), 'UPDATE',
         CONCAT('[', CONCAT_WS(',',
-            IF(NOT (OLD.factura_id <=> NEW.factura_id), '"factura_id"', NULL),
-            IF(NOT (OLD.extra_id <=> NEW.extra_id), '"extra_id"', NULL),
             IF(NOT (OLD.dias <=> NEW.dias), '"dias"', NULL),
             IF(NOT (OLD.subtotal_usd <=> NEW.subtotal_usd), '"subtotal_usd"', NULL),
             IF(NOT (OLD.incluye_impuesto <=> NEW.incluye_impuesto), '"incluye_impuesto"', NULL),
-            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
-            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('factura_id', OLD.factura_id,
             'extra_id', OLD.extra_id,
@@ -844,10 +1026,28 @@ BEGIN
         OLD.version_registro, NULL);
 END$$
 
--- 2.10 movimientos_flota
+-- 3.10 movimientos_flota
+DROP TRIGGER IF EXISTS trg_ver_movimientos_flota_bu$$
 DROP TRIGGER IF EXISTS trg_bit_movimientos_flota_ai$$
 DROP TRIGGER IF EXISTS trg_bit_movimientos_flota_au$$
 DROP TRIGGER IF EXISTS trg_bit_movimientos_flota_ad$$
+
+CREATE TRIGGER trg_ver_movimientos_flota_bu
+BEFORE UPDATE ON movimientos_flota
+FOR EACH ROW
+BEGIN
+    IF NOT fn_es_replicacion()
+       AND (NOT (OLD.unidad_id <=> NEW.unidad_id)
+           OR NOT (OLD.centro_origen <=> NEW.centro_origen)
+           OR NOT (OLD.centro_destino <=> NEW.centro_destino)
+           OR NOT (OLD.km_recorridos <=> NEW.km_recorridos)
+           OR NOT (OLD.motivo <=> NEW.motivo)
+           OR NOT (OLD.fecha_movimiento <=> NEW.fecha_movimiento)
+           OR NOT (OLD.eliminado <=> NEW.eliminado)) THEN
+        SET NEW.version_registro     = OLD.version_registro + 1,
+            NEW.fecha_ultima_mod_utc = UTC_TIMESTAMP(6);
+    END IF;
+END$$
 
 CREATE TRIGGER trg_bit_movimientos_flota_ai
 AFTER INSERT ON movimientos_flota
@@ -877,15 +1077,12 @@ BEGIN
     CALL sp_bitacora_registrar(
         'movimientos_flota', NEW.movimiento_id, 'UPDATE',
         CONCAT('[', CONCAT_WS(',',
-            IF(NOT (OLD.movimiento_id <=> NEW.movimiento_id), '"movimiento_id"', NULL),
             IF(NOT (OLD.unidad_id <=> NEW.unidad_id), '"unidad_id"', NULL),
             IF(NOT (OLD.centro_origen <=> NEW.centro_origen), '"centro_origen"', NULL),
             IF(NOT (OLD.centro_destino <=> NEW.centro_destino), '"centro_destino"', NULL),
             IF(NOT (OLD.km_recorridos <=> NEW.km_recorridos), '"km_recorridos"', NULL),
             IF(NOT (OLD.motivo <=> NEW.motivo), '"motivo"', NULL),
             IF(NOT (OLD.fecha_movimiento <=> NEW.fecha_movimiento), '"fecha_movimiento"', NULL),
-            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
-            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('movimiento_id', OLD.movimiento_id,
             'unidad_id', OLD.unidad_id,
@@ -932,3 +1129,12 @@ BEGIN
 END$$
 
 DELIMITER ;
+
+-- ---------------------------------------------------------------------
+-- 4. REVISION: tienen que salir 40 triggers (4 por tabla)
+-- ---------------------------------------------------------------------
+SELECT event_object_table AS tabla, COUNT(*) AS triggers
+FROM   information_schema.triggers
+WHERE  trigger_schema = 'flotamax'
+GROUP  BY event_object_table
+ORDER  BY event_object_table;
