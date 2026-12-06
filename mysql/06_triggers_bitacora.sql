@@ -1,0 +1,934 @@
+-- 06_triggers_bitacora.sql
+
+SET NAMES utf8mb4;
+USE flotamax;
+
+
+-- 1. procedimiento auxiliar para registrar en la bitacora de rp
+-- Todos los triggers llaman a este procedimiento, asi la logica de
+-- la bitacora esta en un solo lugar.
+--   * USER() devuelve el usuario que se conecto (dentro de un trigger
+--     CURRENT_USER() devolveria el dueno del trigger, por eso no se usa).
+--   * id_transaccion: todos los cambios de una misma transaccion
+--     comparten el mismo UUID, y "secuencia" lleva su orden.
+DROP PROCEDURE IF EXISTS sp_bitacora_registrar;
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_bitacora_registrar(
+    IN p_tabla          VARCHAR(30),
+    IN p_id_registro    VARCHAR(30),
+    IN p_operacion      VARCHAR(6),
+    IN p_columnas       TEXT,
+    IN p_antes          TEXT,
+    IN p_despues        TEXT,
+    IN p_version_ant    INT,
+    IN p_version_nueva  INT
+)
+SQL SECURITY DEFINER
+registrar: BEGIN
+    DECLARE v_usuario  VARCHAR(100) DEFAULT USER();
+    DECLARE v_trx      VARCHAR(60);
+
+    -- anti replicacion circular: lo que viene de Oracle no se registra
+    IF SUBSTRING_INDEX(v_usuario, '@', 1) = 'repl_mysql'
+       OR IFNULL(@replicacion_en_curso, 0) = 1 THEN
+        LEAVE registrar;
+    END IF;
+
+    -- un UPDATE que no cambio ninguna columna no se registra
+    IF p_operacion = 'UPDATE' AND (p_columnas IS NULL OR p_columnas = '[]') THEN
+        LEAVE registrar;
+    END IF;
+
+    -- agrupar por transaccion
+    SET v_trx = (SELECT CONCAT(THREAD_ID, '-', EVENT_ID)
+                 FROM   performance_schema.events_transactions_current
+                 WHERE  THREAD_ID = PS_CURRENT_THREAD_ID()
+                 AND    STATE = 'ACTIVE'
+                 LIMIT  1);
+
+    IF v_trx IS NULL OR v_trx <> IFNULL(@bitacora_trx_innodb, '') THEN
+        SET @bitacora_trx_innodb = v_trx;
+        SET @bitacora_id_transaccion = UUID();
+        SET @bitacora_secuencia = 0;
+    END IF;
+    SET @bitacora_secuencia = @bitacora_secuencia + 1;
+
+    INSERT INTO bitacora_replicacion
+        (id_transaccion, secuencia, tabla_afectada, id_registro, tipo_operacion,
+         columnas_modificadas, datos_anteriores_json, datos_nuevos_json,
+         nodo_origen, usuario_bd, ip_origen,
+         version_anterior, version_nueva, hash_registro)
+    VALUES
+        (@bitacora_id_transaccion, @bitacora_secuencia, p_tabla, p_id_registro, p_operacion,
+         p_columnas, p_antes, p_despues,
+         'MYSQL', v_usuario, SUBSTRING_INDEX(v_usuario, '@', -1),
+         p_version_ant, p_version_nueva,
+         SHA2(COALESCE(p_despues, p_antes), 256));
+END registrar$$
+
+
+-- 2. TRIGGERS (AFTER INSERT / AFTER UPDATE / AFTER DELETE por cada tabla)
+
+-- 2.1 clientes_flota
+DROP TRIGGER IF EXISTS trg_bit_clientes_flota_ai$$
+DROP TRIGGER IF EXISTS trg_bit_clientes_flota_au$$
+DROP TRIGGER IF EXISTS trg_bit_clientes_flota_ad$$
+
+CREATE TRIGGER trg_bit_clientes_flota_ai
+AFTER INSERT ON clientes_flota
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'clientes_flota', NEW.cliente_id, 'INSERT',
+        NULL,
+        NULL,
+        JSON_OBJECT('cliente_id', NEW.cliente_id,
+            'nombre_cliente', NEW.nombre_cliente,
+            'tipo_doc', NEW.tipo_doc,
+            'documento', NEW.documento,
+            'telefono_contacto', NEW.telefono_contacto,
+            'email', NEW.email,
+            'pais', NEW.pais,
+            'licencia_valida', NEW.licencia_valida,
+            'es_corporativo', NEW.es_corporativo,
+            'fecha_alta', NEW.fecha_alta,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        NULL, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_clientes_flota_au
+AFTER UPDATE ON clientes_flota
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'clientes_flota', NEW.cliente_id, 'UPDATE',
+        CONCAT('[', CONCAT_WS(',',
+            IF(NOT (OLD.cliente_id <=> NEW.cliente_id), '"cliente_id"', NULL),
+            IF(NOT (OLD.nombre_cliente <=> NEW.nombre_cliente), '"nombre_cliente"', NULL),
+            IF(NOT (OLD.tipo_doc <=> NEW.tipo_doc), '"tipo_doc"', NULL),
+            IF(NOT (OLD.documento <=> NEW.documento), '"documento"', NULL),
+            IF(NOT (OLD.telefono_contacto <=> NEW.telefono_contacto), '"telefono_contacto"', NULL),
+            IF(NOT (OLD.email <=> NEW.email), '"email"', NULL),
+            IF(NOT (OLD.pais <=> NEW.pais), '"pais"', NULL),
+            IF(NOT (OLD.licencia_valida <=> NEW.licencia_valida), '"licencia_valida"', NULL),
+            IF(NOT (OLD.es_corporativo <=> NEW.es_corporativo), '"es_corporativo"', NULL),
+            IF(NOT (OLD.fecha_alta <=> NEW.fecha_alta), '"fecha_alta"', NULL),
+            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
+            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
+            IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
+        JSON_OBJECT('cliente_id', OLD.cliente_id,
+            'nombre_cliente', OLD.nombre_cliente,
+            'tipo_doc', OLD.tipo_doc,
+            'documento', OLD.documento,
+            'telefono_contacto', OLD.telefono_contacto,
+            'email', OLD.email,
+            'pais', OLD.pais,
+            'licencia_valida', OLD.licencia_valida,
+            'es_corporativo', OLD.es_corporativo,
+            'fecha_alta', OLD.fecha_alta,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        JSON_OBJECT('cliente_id', NEW.cliente_id,
+            'nombre_cliente', NEW.nombre_cliente,
+            'tipo_doc', NEW.tipo_doc,
+            'documento', NEW.documento,
+            'telefono_contacto', NEW.telefono_contacto,
+            'email', NEW.email,
+            'pais', NEW.pais,
+            'licencia_valida', NEW.licencia_valida,
+            'es_corporativo', NEW.es_corporativo,
+            'fecha_alta', NEW.fecha_alta,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        OLD.version_registro, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_clientes_flota_ad
+AFTER DELETE ON clientes_flota
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'clientes_flota', OLD.cliente_id, 'DELETE',
+        NULL,
+        JSON_OBJECT('cliente_id', OLD.cliente_id,
+            'nombre_cliente', OLD.nombre_cliente,
+            'tipo_doc', OLD.tipo_doc,
+            'documento', OLD.documento,
+            'telefono_contacto', OLD.telefono_contacto,
+            'email', OLD.email,
+            'pais', OLD.pais,
+            'licencia_valida', OLD.licencia_valida,
+            'es_corporativo', OLD.es_corporativo,
+            'fecha_alta', OLD.fecha_alta,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        NULL,
+        OLD.version_registro, NULL);
+END$$
+
+-- 2.2 centros_operacion
+DROP TRIGGER IF EXISTS trg_bit_centros_operacion_ai$$
+DROP TRIGGER IF EXISTS trg_bit_centros_operacion_au$$
+DROP TRIGGER IF EXISTS trg_bit_centros_operacion_ad$$
+
+CREATE TRIGGER trg_bit_centros_operacion_ai
+AFTER INSERT ON centros_operacion
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'centros_operacion', NEW.centro_id, 'INSERT',
+        NULL,
+        NULL,
+        JSON_OBJECT('centro_id', NEW.centro_id,
+            'nombre_centro', NEW.nombre_centro,
+            'municipio', NEW.municipio,
+            'pais_operacion', NEW.pais_operacion,
+            'categoria', NEW.categoria,
+            'capacidad_maxima', NEW.capacidad_maxima,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        NULL, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_centros_operacion_au
+AFTER UPDATE ON centros_operacion
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'centros_operacion', NEW.centro_id, 'UPDATE',
+        CONCAT('[', CONCAT_WS(',',
+            IF(NOT (OLD.centro_id <=> NEW.centro_id), '"centro_id"', NULL),
+            IF(NOT (OLD.nombre_centro <=> NEW.nombre_centro), '"nombre_centro"', NULL),
+            IF(NOT (OLD.municipio <=> NEW.municipio), '"municipio"', NULL),
+            IF(NOT (OLD.pais_operacion <=> NEW.pais_operacion), '"pais_operacion"', NULL),
+            IF(NOT (OLD.categoria <=> NEW.categoria), '"categoria"', NULL),
+            IF(NOT (OLD.capacidad_maxima <=> NEW.capacidad_maxima), '"capacidad_maxima"', NULL),
+            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
+            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
+            IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
+        JSON_OBJECT('centro_id', OLD.centro_id,
+            'nombre_centro', OLD.nombre_centro,
+            'municipio', OLD.municipio,
+            'pais_operacion', OLD.pais_operacion,
+            'categoria', OLD.categoria,
+            'capacidad_maxima', OLD.capacidad_maxima,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        JSON_OBJECT('centro_id', NEW.centro_id,
+            'nombre_centro', NEW.nombre_centro,
+            'municipio', NEW.municipio,
+            'pais_operacion', NEW.pais_operacion,
+            'categoria', NEW.categoria,
+            'capacidad_maxima', NEW.capacidad_maxima,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        OLD.version_registro, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_centros_operacion_ad
+AFTER DELETE ON centros_operacion
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'centros_operacion', OLD.centro_id, 'DELETE',
+        NULL,
+        JSON_OBJECT('centro_id', OLD.centro_id,
+            'nombre_centro', OLD.nombre_centro,
+            'municipio', OLD.municipio,
+            'pais_operacion', OLD.pais_operacion,
+            'categoria', OLD.categoria,
+            'capacidad_maxima', OLD.capacidad_maxima,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        NULL,
+        OLD.version_registro, NULL);
+END$$
+
+-- 2.3 tipos_vehiculo
+DROP TRIGGER IF EXISTS trg_bit_tipos_vehiculo_ai$$
+DROP TRIGGER IF EXISTS trg_bit_tipos_vehiculo_au$$
+DROP TRIGGER IF EXISTS trg_bit_tipos_vehiculo_ad$$
+
+CREATE TRIGGER trg_bit_tipos_vehiculo_ai
+AFTER INSERT ON tipos_vehiculo
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'tipos_vehiculo', NEW.tipo_id, 'INSERT',
+        NULL,
+        NULL,
+        JSON_OBJECT('tipo_id', NEW.tipo_id,
+            'fabricante', NEW.fabricante,
+            'linea', NEW.linea,
+            'segmento', NEW.segmento,
+            'pasajeros', NEW.pasajeros,
+            'tarifa_dia_usd', NEW.tarifa_dia_usd,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        NULL, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_tipos_vehiculo_au
+AFTER UPDATE ON tipos_vehiculo
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'tipos_vehiculo', NEW.tipo_id, 'UPDATE',
+        CONCAT('[', CONCAT_WS(',',
+            IF(NOT (OLD.tipo_id <=> NEW.tipo_id), '"tipo_id"', NULL),
+            IF(NOT (OLD.fabricante <=> NEW.fabricante), '"fabricante"', NULL),
+            IF(NOT (OLD.linea <=> NEW.linea), '"linea"', NULL),
+            IF(NOT (OLD.segmento <=> NEW.segmento), '"segmento"', NULL),
+            IF(NOT (OLD.pasajeros <=> NEW.pasajeros), '"pasajeros"', NULL),
+            IF(NOT (OLD.tarifa_dia_usd <=> NEW.tarifa_dia_usd), '"tarifa_dia_usd"', NULL),
+            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
+            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
+            IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
+        JSON_OBJECT('tipo_id', OLD.tipo_id,
+            'fabricante', OLD.fabricante,
+            'linea', OLD.linea,
+            'segmento', OLD.segmento,
+            'pasajeros', OLD.pasajeros,
+            'tarifa_dia_usd', OLD.tarifa_dia_usd,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        JSON_OBJECT('tipo_id', NEW.tipo_id,
+            'fabricante', NEW.fabricante,
+            'linea', NEW.linea,
+            'segmento', NEW.segmento,
+            'pasajeros', NEW.pasajeros,
+            'tarifa_dia_usd', NEW.tarifa_dia_usd,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        OLD.version_registro, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_tipos_vehiculo_ad
+AFTER DELETE ON tipos_vehiculo
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'tipos_vehiculo', OLD.tipo_id, 'DELETE',
+        NULL,
+        JSON_OBJECT('tipo_id', OLD.tipo_id,
+            'fabricante', OLD.fabricante,
+            'linea', OLD.linea,
+            'segmento', OLD.segmento,
+            'pasajeros', OLD.pasajeros,
+            'tarifa_dia_usd', OLD.tarifa_dia_usd,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        NULL,
+        OLD.version_registro, NULL);
+END$$
+
+-- 2.4 unidades
+DROP TRIGGER IF EXISTS trg_bit_unidades_ai$$
+DROP TRIGGER IF EXISTS trg_bit_unidades_au$$
+DROP TRIGGER IF EXISTS trg_bit_unidades_ad$$
+
+CREATE TRIGGER trg_bit_unidades_ai
+AFTER INSERT ON unidades
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'unidades', NEW.unidad_id, 'INSERT',
+        NULL,
+        NULL,
+        JSON_OBJECT('unidad_id', NEW.unidad_id,
+            'placa', NEW.placa,
+            'vin', NEW.vin,
+            'tipo_id', NEW.tipo_id,
+            'anio_fabricacion', NEW.anio_fabricacion,
+            'odometro_km', NEW.odometro_km,
+            'es_automatico', NEW.es_automatico,
+            'estado', NEW.estado,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        NULL, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_unidades_au
+AFTER UPDATE ON unidades
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'unidades', NEW.unidad_id, 'UPDATE',
+        CONCAT('[', CONCAT_WS(',',
+            IF(NOT (OLD.unidad_id <=> NEW.unidad_id), '"unidad_id"', NULL),
+            IF(NOT (OLD.placa <=> NEW.placa), '"placa"', NULL),
+            IF(NOT (OLD.vin <=> NEW.vin), '"vin"', NULL),
+            IF(NOT (OLD.tipo_id <=> NEW.tipo_id), '"tipo_id"', NULL),
+            IF(NOT (OLD.anio_fabricacion <=> NEW.anio_fabricacion), '"anio_fabricacion"', NULL),
+            IF(NOT (OLD.odometro_km <=> NEW.odometro_km), '"odometro_km"', NULL),
+            IF(NOT (OLD.es_automatico <=> NEW.es_automatico), '"es_automatico"', NULL),
+            IF(NOT (OLD.estado <=> NEW.estado), '"estado"', NULL),
+            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
+            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
+            IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
+        JSON_OBJECT('unidad_id', OLD.unidad_id,
+            'placa', OLD.placa,
+            'vin', OLD.vin,
+            'tipo_id', OLD.tipo_id,
+            'anio_fabricacion', OLD.anio_fabricacion,
+            'odometro_km', OLD.odometro_km,
+            'es_automatico', OLD.es_automatico,
+            'estado', OLD.estado,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        JSON_OBJECT('unidad_id', NEW.unidad_id,
+            'placa', NEW.placa,
+            'vin', NEW.vin,
+            'tipo_id', NEW.tipo_id,
+            'anio_fabricacion', NEW.anio_fabricacion,
+            'odometro_km', NEW.odometro_km,
+            'es_automatico', NEW.es_automatico,
+            'estado', NEW.estado,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        OLD.version_registro, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_unidades_ad
+AFTER DELETE ON unidades
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'unidades', OLD.unidad_id, 'DELETE',
+        NULL,
+        JSON_OBJECT('unidad_id', OLD.unidad_id,
+            'placa', OLD.placa,
+            'vin', OLD.vin,
+            'tipo_id', OLD.tipo_id,
+            'anio_fabricacion', OLD.anio_fabricacion,
+            'odometro_km', OLD.odometro_km,
+            'es_automatico', OLD.es_automatico,
+            'estado', OLD.estado,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        NULL,
+        OLD.version_registro, NULL);
+END$$
+
+-- 2.5 posicion_flota
+DROP TRIGGER IF EXISTS trg_bit_posicion_flota_ai$$
+DROP TRIGGER IF EXISTS trg_bit_posicion_flota_au$$
+DROP TRIGGER IF EXISTS trg_bit_posicion_flota_ad$$
+
+CREATE TRIGGER trg_bit_posicion_flota_ai
+AFTER INSERT ON posicion_flota
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'posicion_flota', NEW.posicion_id, 'INSERT',
+        NULL,
+        NULL,
+        JSON_OBJECT('posicion_id', NEW.posicion_id,
+            'unidad_id', NEW.unidad_id,
+            'centro_id', NEW.centro_id,
+            'combustible', NEW.combustible,
+            'fecha_modificacion', NEW.fecha_modificacion,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        NULL, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_posicion_flota_au
+AFTER UPDATE ON posicion_flota
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'posicion_flota', NEW.posicion_id, 'UPDATE',
+        CONCAT('[', CONCAT_WS(',',
+            IF(NOT (OLD.posicion_id <=> NEW.posicion_id), '"posicion_id"', NULL),
+            IF(NOT (OLD.unidad_id <=> NEW.unidad_id), '"unidad_id"', NULL),
+            IF(NOT (OLD.centro_id <=> NEW.centro_id), '"centro_id"', NULL),
+            IF(NOT (OLD.combustible <=> NEW.combustible), '"combustible"', NULL),
+            IF(NOT (OLD.fecha_modificacion <=> NEW.fecha_modificacion), '"fecha_modificacion"', NULL),
+            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
+            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
+            IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
+        JSON_OBJECT('posicion_id', OLD.posicion_id,
+            'unidad_id', OLD.unidad_id,
+            'centro_id', OLD.centro_id,
+            'combustible', OLD.combustible,
+            'fecha_modificacion', OLD.fecha_modificacion,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        JSON_OBJECT('posicion_id', NEW.posicion_id,
+            'unidad_id', NEW.unidad_id,
+            'centro_id', NEW.centro_id,
+            'combustible', NEW.combustible,
+            'fecha_modificacion', NEW.fecha_modificacion,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        OLD.version_registro, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_posicion_flota_ad
+AFTER DELETE ON posicion_flota
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'posicion_flota', OLD.posicion_id, 'DELETE',
+        NULL,
+        JSON_OBJECT('posicion_id', OLD.posicion_id,
+            'unidad_id', OLD.unidad_id,
+            'centro_id', OLD.centro_id,
+            'combustible', OLD.combustible,
+            'fecha_modificacion', OLD.fecha_modificacion,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        NULL,
+        OLD.version_registro, NULL);
+END$$
+
+-- 2.6 contratos
+DROP TRIGGER IF EXISTS trg_bit_contratos_ai$$
+DROP TRIGGER IF EXISTS trg_bit_contratos_au$$
+DROP TRIGGER IF EXISTS trg_bit_contratos_ad$$
+
+CREATE TRIGGER trg_bit_contratos_ai
+AFTER INSERT ON contratos
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'contratos', NEW.contrato_id, 'INSERT',
+        NULL,
+        NULL,
+        JSON_OBJECT('contrato_id', NEW.contrato_id,
+            'cliente_id', NEW.cliente_id,
+            'unidad_id', NEW.unidad_id,
+            'centro_salida', NEW.centro_salida,
+            'centro_retorno', NEW.centro_retorno,
+            'fecha_salida', NEW.fecha_salida,
+            'fecha_retorno', NEW.fecha_retorno,
+            'estatus', NEW.estatus,
+            'nivel_prioridad', NEW.nivel_prioridad,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        NULL, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_contratos_au
+AFTER UPDATE ON contratos
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'contratos', NEW.contrato_id, 'UPDATE',
+        CONCAT('[', CONCAT_WS(',',
+            IF(NOT (OLD.contrato_id <=> NEW.contrato_id), '"contrato_id"', NULL),
+            IF(NOT (OLD.cliente_id <=> NEW.cliente_id), '"cliente_id"', NULL),
+            IF(NOT (OLD.unidad_id <=> NEW.unidad_id), '"unidad_id"', NULL),
+            IF(NOT (OLD.centro_salida <=> NEW.centro_salida), '"centro_salida"', NULL),
+            IF(NOT (OLD.centro_retorno <=> NEW.centro_retorno), '"centro_retorno"', NULL),
+            IF(NOT (OLD.fecha_salida <=> NEW.fecha_salida), '"fecha_salida"', NULL),
+            IF(NOT (OLD.fecha_retorno <=> NEW.fecha_retorno), '"fecha_retorno"', NULL),
+            IF(NOT (OLD.estatus <=> NEW.estatus), '"estatus"', NULL),
+            IF(NOT (OLD.nivel_prioridad <=> NEW.nivel_prioridad), '"nivel_prioridad"', NULL),
+            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
+            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
+            IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
+        JSON_OBJECT('contrato_id', OLD.contrato_id,
+            'cliente_id', OLD.cliente_id,
+            'unidad_id', OLD.unidad_id,
+            'centro_salida', OLD.centro_salida,
+            'centro_retorno', OLD.centro_retorno,
+            'fecha_salida', OLD.fecha_salida,
+            'fecha_retorno', OLD.fecha_retorno,
+            'estatus', OLD.estatus,
+            'nivel_prioridad', OLD.nivel_prioridad,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        JSON_OBJECT('contrato_id', NEW.contrato_id,
+            'cliente_id', NEW.cliente_id,
+            'unidad_id', NEW.unidad_id,
+            'centro_salida', NEW.centro_salida,
+            'centro_retorno', NEW.centro_retorno,
+            'fecha_salida', NEW.fecha_salida,
+            'fecha_retorno', NEW.fecha_retorno,
+            'estatus', NEW.estatus,
+            'nivel_prioridad', NEW.nivel_prioridad,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        OLD.version_registro, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_contratos_ad
+AFTER DELETE ON contratos
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'contratos', OLD.contrato_id, 'DELETE',
+        NULL,
+        JSON_OBJECT('contrato_id', OLD.contrato_id,
+            'cliente_id', OLD.cliente_id,
+            'unidad_id', OLD.unidad_id,
+            'centro_salida', OLD.centro_salida,
+            'centro_retorno', OLD.centro_retorno,
+            'fecha_salida', OLD.fecha_salida,
+            'fecha_retorno', OLD.fecha_retorno,
+            'estatus', OLD.estatus,
+            'nivel_prioridad', OLD.nivel_prioridad,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        NULL,
+        OLD.version_registro, NULL);
+END$$
+
+-- 2.7 facturas
+DROP TRIGGER IF EXISTS trg_bit_facturas_ai$$
+DROP TRIGGER IF EXISTS trg_bit_facturas_au$$
+DROP TRIGGER IF EXISTS trg_bit_facturas_ad$$
+
+CREATE TRIGGER trg_bit_facturas_ai
+AFTER INSERT ON facturas
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'facturas', NEW.factura_id, 'INSERT',
+        NULL,
+        NULL,
+        JSON_OBJECT('factura_id', NEW.factura_id,
+            'contrato_id', NEW.contrato_id,
+            'fecha', NEW.fecha,
+            'subtotal_usd', NEW.subtotal_usd,
+            'impuesto_usd', NEW.impuesto_usd,
+            'monto_total_usd', NEW.monto_total_usd,
+            'comentarios', LEFT(NEW.comentarios, 2000),
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        NULL, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_facturas_au
+AFTER UPDATE ON facturas
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'facturas', NEW.factura_id, 'UPDATE',
+        CONCAT('[', CONCAT_WS(',',
+            IF(NOT (OLD.factura_id <=> NEW.factura_id), '"factura_id"', NULL),
+            IF(NOT (OLD.contrato_id <=> NEW.contrato_id), '"contrato_id"', NULL),
+            IF(NOT (OLD.fecha <=> NEW.fecha), '"fecha"', NULL),
+            IF(NOT (OLD.subtotal_usd <=> NEW.subtotal_usd), '"subtotal_usd"', NULL),
+            IF(NOT (OLD.impuesto_usd <=> NEW.impuesto_usd), '"impuesto_usd"', NULL),
+            IF(NOT (OLD.monto_total_usd <=> NEW.monto_total_usd), '"monto_total_usd"', NULL),
+            IF(NOT (OLD.comentarios <=> NEW.comentarios), '"comentarios"', NULL),
+            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
+            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
+            IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
+        JSON_OBJECT('factura_id', OLD.factura_id,
+            'contrato_id', OLD.contrato_id,
+            'fecha', OLD.fecha,
+            'subtotal_usd', OLD.subtotal_usd,
+            'impuesto_usd', OLD.impuesto_usd,
+            'monto_total_usd', OLD.monto_total_usd,
+            'comentarios', LEFT(OLD.comentarios, 2000),
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        JSON_OBJECT('factura_id', NEW.factura_id,
+            'contrato_id', NEW.contrato_id,
+            'fecha', NEW.fecha,
+            'subtotal_usd', NEW.subtotal_usd,
+            'impuesto_usd', NEW.impuesto_usd,
+            'monto_total_usd', NEW.monto_total_usd,
+            'comentarios', LEFT(NEW.comentarios, 2000),
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        OLD.version_registro, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_facturas_ad
+AFTER DELETE ON facturas
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'facturas', OLD.factura_id, 'DELETE',
+        NULL,
+        JSON_OBJECT('factura_id', OLD.factura_id,
+            'contrato_id', OLD.contrato_id,
+            'fecha', OLD.fecha,
+            'subtotal_usd', OLD.subtotal_usd,
+            'impuesto_usd', OLD.impuesto_usd,
+            'monto_total_usd', OLD.monto_total_usd,
+            'comentarios', LEFT(OLD.comentarios, 2000),
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        NULL,
+        OLD.version_registro, NULL);
+END$$
+
+-- 2.8 extras
+DROP TRIGGER IF EXISTS trg_bit_extras_ai$$
+DROP TRIGGER IF EXISTS trg_bit_extras_au$$
+DROP TRIGGER IF EXISTS trg_bit_extras_ad$$
+
+CREATE TRIGGER trg_bit_extras_ai
+AFTER INSERT ON extras
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'extras', NEW.extra_id, 'INSERT',
+        NULL,
+        NULL,
+        JSON_OBJECT('extra_id', NEW.extra_id,
+            'detalle', NEW.detalle,
+            'costo_dia_usd', NEW.costo_dia_usd,
+            'autorizacion_previa', NEW.autorizacion_previa,
+            'categoria', NEW.categoria,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        NULL, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_extras_au
+AFTER UPDATE ON extras
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'extras', NEW.extra_id, 'UPDATE',
+        CONCAT('[', CONCAT_WS(',',
+            IF(NOT (OLD.extra_id <=> NEW.extra_id), '"extra_id"', NULL),
+            IF(NOT (OLD.detalle <=> NEW.detalle), '"detalle"', NULL),
+            IF(NOT (OLD.costo_dia_usd <=> NEW.costo_dia_usd), '"costo_dia_usd"', NULL),
+            IF(NOT (OLD.autorizacion_previa <=> NEW.autorizacion_previa), '"autorizacion_previa"', NULL),
+            IF(NOT (OLD.categoria <=> NEW.categoria), '"categoria"', NULL),
+            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
+            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
+            IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
+        JSON_OBJECT('extra_id', OLD.extra_id,
+            'detalle', OLD.detalle,
+            'costo_dia_usd', OLD.costo_dia_usd,
+            'autorizacion_previa', OLD.autorizacion_previa,
+            'categoria', OLD.categoria,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        JSON_OBJECT('extra_id', NEW.extra_id,
+            'detalle', NEW.detalle,
+            'costo_dia_usd', NEW.costo_dia_usd,
+            'autorizacion_previa', NEW.autorizacion_previa,
+            'categoria', NEW.categoria,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        OLD.version_registro, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_extras_ad
+AFTER DELETE ON extras
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'extras', OLD.extra_id, 'DELETE',
+        NULL,
+        JSON_OBJECT('extra_id', OLD.extra_id,
+            'detalle', OLD.detalle,
+            'costo_dia_usd', OLD.costo_dia_usd,
+            'autorizacion_previa', OLD.autorizacion_previa,
+            'categoria', OLD.categoria,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        NULL,
+        OLD.version_registro, NULL);
+END$$
+
+-- 2.9 factura_extras
+DROP TRIGGER IF EXISTS trg_bit_factura_extras_ai$$
+DROP TRIGGER IF EXISTS trg_bit_factura_extras_au$$
+DROP TRIGGER IF EXISTS trg_bit_factura_extras_ad$$
+
+CREATE TRIGGER trg_bit_factura_extras_ai
+AFTER INSERT ON factura_extras
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'factura_extras', CONCAT(NEW.factura_id, '-', NEW.extra_id), 'INSERT',
+        NULL,
+        NULL,
+        JSON_OBJECT('factura_id', NEW.factura_id,
+            'extra_id', NEW.extra_id,
+            'dias', NEW.dias,
+            'subtotal_usd', NEW.subtotal_usd,
+            'incluye_impuesto', NEW.incluye_impuesto,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        NULL, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_factura_extras_au
+AFTER UPDATE ON factura_extras
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'factura_extras', CONCAT(NEW.factura_id, '-', NEW.extra_id), 'UPDATE',
+        CONCAT('[', CONCAT_WS(',',
+            IF(NOT (OLD.factura_id <=> NEW.factura_id), '"factura_id"', NULL),
+            IF(NOT (OLD.extra_id <=> NEW.extra_id), '"extra_id"', NULL),
+            IF(NOT (OLD.dias <=> NEW.dias), '"dias"', NULL),
+            IF(NOT (OLD.subtotal_usd <=> NEW.subtotal_usd), '"subtotal_usd"', NULL),
+            IF(NOT (OLD.incluye_impuesto <=> NEW.incluye_impuesto), '"incluye_impuesto"', NULL),
+            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
+            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
+            IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
+        JSON_OBJECT('factura_id', OLD.factura_id,
+            'extra_id', OLD.extra_id,
+            'dias', OLD.dias,
+            'subtotal_usd', OLD.subtotal_usd,
+            'incluye_impuesto', OLD.incluye_impuesto,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        JSON_OBJECT('factura_id', NEW.factura_id,
+            'extra_id', NEW.extra_id,
+            'dias', NEW.dias,
+            'subtotal_usd', NEW.subtotal_usd,
+            'incluye_impuesto', NEW.incluye_impuesto,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        OLD.version_registro, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_factura_extras_ad
+AFTER DELETE ON factura_extras
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'factura_extras', CONCAT(OLD.factura_id, '-', OLD.extra_id), 'DELETE',
+        NULL,
+        JSON_OBJECT('factura_id', OLD.factura_id,
+            'extra_id', OLD.extra_id,
+            'dias', OLD.dias,
+            'subtotal_usd', OLD.subtotal_usd,
+            'incluye_impuesto', OLD.incluye_impuesto,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        NULL,
+        OLD.version_registro, NULL);
+END$$
+
+-- 2.10 movimientos_flota
+DROP TRIGGER IF EXISTS trg_bit_movimientos_flota_ai$$
+DROP TRIGGER IF EXISTS trg_bit_movimientos_flota_au$$
+DROP TRIGGER IF EXISTS trg_bit_movimientos_flota_ad$$
+
+CREATE TRIGGER trg_bit_movimientos_flota_ai
+AFTER INSERT ON movimientos_flota
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'movimientos_flota', NEW.movimiento_id, 'INSERT',
+        NULL,
+        NULL,
+        JSON_OBJECT('movimiento_id', NEW.movimiento_id,
+            'unidad_id', NEW.unidad_id,
+            'centro_origen', NEW.centro_origen,
+            'centro_destino', NEW.centro_destino,
+            'km_recorridos', NEW.km_recorridos,
+            'motivo', NEW.motivo,
+            'fecha_movimiento', NEW.fecha_movimiento,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        NULL, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_movimientos_flota_au
+AFTER UPDATE ON movimientos_flota
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'movimientos_flota', NEW.movimiento_id, 'UPDATE',
+        CONCAT('[', CONCAT_WS(',',
+            IF(NOT (OLD.movimiento_id <=> NEW.movimiento_id), '"movimiento_id"', NULL),
+            IF(NOT (OLD.unidad_id <=> NEW.unidad_id), '"unidad_id"', NULL),
+            IF(NOT (OLD.centro_origen <=> NEW.centro_origen), '"centro_origen"', NULL),
+            IF(NOT (OLD.centro_destino <=> NEW.centro_destino), '"centro_destino"', NULL),
+            IF(NOT (OLD.km_recorridos <=> NEW.km_recorridos), '"km_recorridos"', NULL),
+            IF(NOT (OLD.motivo <=> NEW.motivo), '"motivo"', NULL),
+            IF(NOT (OLD.fecha_movimiento <=> NEW.fecha_movimiento), '"fecha_movimiento"', NULL),
+            IF(NOT (OLD.version_registro <=> NEW.version_registro), '"version_registro"', NULL),
+            IF(NOT (OLD.fecha_ultima_mod_utc <=> NEW.fecha_ultima_mod_utc), '"fecha_ultima_mod_utc"', NULL),
+            IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
+        JSON_OBJECT('movimiento_id', OLD.movimiento_id,
+            'unidad_id', OLD.unidad_id,
+            'centro_origen', OLD.centro_origen,
+            'centro_destino', OLD.centro_destino,
+            'km_recorridos', OLD.km_recorridos,
+            'motivo', OLD.motivo,
+            'fecha_movimiento', OLD.fecha_movimiento,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        JSON_OBJECT('movimiento_id', NEW.movimiento_id,
+            'unidad_id', NEW.unidad_id,
+            'centro_origen', NEW.centro_origen,
+            'centro_destino', NEW.centro_destino,
+            'km_recorridos', NEW.km_recorridos,
+            'motivo', NEW.motivo,
+            'fecha_movimiento', NEW.fecha_movimiento,
+            'version_registro', NEW.version_registro,
+            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'eliminado', NEW.eliminado),
+        OLD.version_registro, NEW.version_registro);
+END$$
+
+CREATE TRIGGER trg_bit_movimientos_flota_ad
+AFTER DELETE ON movimientos_flota
+FOR EACH ROW
+BEGIN
+    CALL sp_bitacora_registrar(
+        'movimientos_flota', OLD.movimiento_id, 'DELETE',
+        NULL,
+        JSON_OBJECT('movimiento_id', OLD.movimiento_id,
+            'unidad_id', OLD.unidad_id,
+            'centro_origen', OLD.centro_origen,
+            'centro_destino', OLD.centro_destino,
+            'km_recorridos', OLD.km_recorridos,
+            'motivo', OLD.motivo,
+            'fecha_movimiento', OLD.fecha_movimiento,
+            'version_registro', OLD.version_registro,
+            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'eliminado', OLD.eliminado),
+        NULL,
+        OLD.version_registro, NULL);
+END$$
+
+DELIMITER ;
