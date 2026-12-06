@@ -1,3 +1,6 @@
+-- Las contrasenas reales NO van en el repositorio.
+-- Para ejecutarlo: copiar este archivo como 01_usuarios.local.sql (ese nombre
+-- esta en .gitignore), poner ahi las claves reales y correr la copia.
 SET NAMES utf8mb4;
 -- 1. Base de datos
 CREATE DATABASE IF NOT EXISTS flotamax
@@ -12,11 +15,11 @@ SET PERSIST time_zone = '+00:00';
 
 -- 3. Usuario de operación normal (FlotaMax)
 CREATE USER IF NOT EXISTS 'flotamax_app'@'%'
-  IDENTIFIED BY 'FlotaMax#2026db';
+  IDENTIFIED BY '<CLAVE_FLOTAMAX_APP>';
 
 -- 4. Usuario de replicacion  y la password (el que usa el database link de Oracle)
 CREATE USER IF NOT EXISTS 'repl_mysql'@'%'
-  IDENTIFIED BY 'Repl#MySQL2026'
+  IDENTIFIED BY '<CLAVE_REPL_MYSQL>'
   REQUIRE SSL;
 
 -- 5. Verificación

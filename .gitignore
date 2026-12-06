@@ -1,0 +1,70 @@
+# =====================================================================
+# Proyecto TDB - archivos que NO se suben al repositorio
+# =====================================================================
+
+# --- Credenciales y configuracion local --------------------------------
+# Copias de los scripts con contrasenas reales (ej. 01_usuarios.local.sql)
+*.local.sql
+*.local.*
+# Variables de entorno (interfaz web y scripts)
+.env
+.env.*
+!.env.example
+# Archivos de credenciales
+credenciales*
+secrets/
+*.secret
+
+# --- Certificados y llaves (TLS del link, SSH de las VMs) --------------
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+# Wallet de Oracle
+wallet/
+cwallet.sso
+ewallet.p12
+
+# --- Configuracion de red con IPs/hosts reales -------------------------
+# (en el repo se documentan con <HOST_...>; las copias reales no se suben)
+odbc.ini
+.odbc.ini
+tnsnames.ora
+listener.ora
+sqlnet.ora
+init*.ora
+my.cnf
+.my.cnf
+.mylogin.cnf
+
+# --- Logs, respaldos y volcados ----------------------------------------
+*.log
+*.trc
+*.dmp
+*.bak
+*.dump
+*.sql.gz
+backups/
+
+# --- Interfaz web (cuando exista) --------------------------------------
+node_modules/
+dist/
+build/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# --- Sistema operativo y editores --------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+# Archivos temporales de Word/Excel abiertos
+~$*
