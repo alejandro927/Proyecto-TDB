@@ -58,7 +58,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 			WHEN 1 THEN RETURN 5;
 			WHEN 2 THEN RETURN 3;
 			WHEN 3 THEN RETURN 1;
-			ELSER RETURN 3; -- Cualquier valor fuera de la escala obtendra el mas bajo
+			ELSE RETURN 3; -- Cualquier valor fuera de la escala obtendra el mas bajo
 		END CASE;
 	END prioridad_oracle_to_mysql;
 
@@ -72,7 +72,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 			WHEN 3 THEN RETURN 2;
 			WHEN 4 THEN RETURN 1;
 			WHEN 5 THEN RETURN 1;
-			ELSER RETURN 1; -- Cualquier valor fuera de la escala obtendra el mas bajo
+			ELSE RETURN 1; -- Cualquier valor fuera de la escala obtendra el mas bajo
 		END CASE;
 	END prioridad_mysql_to_oracle;
 
@@ -104,7 +104,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 			WHEN '1/2' THEN RETURN 50;
 			WHEN '3/4' THEN RETURN 75;
 			WHEN 'Lleno' THEN RETURN 100;
-			ELSER RETURN 0; -- Cualquier valor fuera de la escala obtendra el mas bajo
+			ELSE RETURN 0; -- Cualquier valor fuera de la escala obtendra el mas bajo
 		END CASE;
 	END combustible_mysql_to_oracle;
 
@@ -112,16 +112,20 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 
 	-- HNL → USD
 	FUNCTION moneda_oracle_to_mysql(p_monto IN NUMBER) RETURN NUMBER DETERMINISTIC IS
+		v_resultado NUMBER(12,2);
 	BEGIN
 		-- (monto/tasa, redondeado a 2 decimales)
-		RETURN ROUND(p_monto/c_tasa_cambio, 2);
+		v_resultado := CAST(ROUND(p_monto/c_tasa_cambio, 2) AS NUMBER(12,2));
+		RETURN v_resultado;
 	END moneda_oracle_to_mysql;
 
 	-- USD → HNL
 	FUNCTION moneda_mysql_to_oracle(p_monto IN NUMBER) RETURN NUMBER DETERMINISTIC IS
+		v_resultado NUMBER(12,2);
 	BEGIN
-		-- (monto*tasa, reondeo a 2 decimales)
-		RETURN ROUND(p_monto*c_tasa_cambio, 2);
+		-- (monto*tasa, redondeado a 2 decimales)
+		v_resultado := CAST(ROUND(p_monto*c_tasa_cambio, 2) AS NUMBER(12,2));
+		RETURN v_resultado;
 	END moneda_mysql_to_oracle;
 
 	-- Tranformaciones especificas
@@ -173,6 +177,169 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 		WHEN NO_DATA_FOUND THEN
 			RETURN NULL;
 	END pais_mysql_to_oracle;
+
+	-- tranformacion de ENUMS
+
+	FUNCTION mapear_enum(p_dominio IN VARCHAR2, p_valor IN VARCHAR2, p_direccion IN VARCHAR2) RETURN VARCHAR2 DETERMINISTIC IS
+		v_valor VARCHAR2(30);
+		v_dominio VARCHAR2(30);
+	BEGIN
+		-- Si es NULL
+		IF p_valor IS NULL OR p_dominio IS NULL THEN
+			RETURN NULL;
+		END IF;
+
+		-- Colocar todo en mayuscula para evitar errores
+		v_valor := UPPER(TRIM(p_valor));
+		v_dominio := UPPER(TRIM(p_dominio));
+
+		-- Documento cliente
+		IF v_dominio = c_tipo_documento THEN
+			IF p_direccion = c_oracle_to_mysql THEN
+				CASE v_valor
+					WHEN 'DNI' THEN RETURN 'Identidad';
+					WHEN 'PAS' THEN RETURN 'Pasaporte';
+					WHEN 'RTN' THEN RETURN 'RTN';
+					ELSE RETURN;
+				END CASE;
+			ELSE
+				CASE v_valor
+					WHEN 'IDENTIDAD' THEN RETURN 'DNI';
+					WHEN 'PASAPORTE' THEN RETURN 'PAS';
+					WHEN 'RTN' THEN RETURN 'RTN';
+					ELSE RETURN;
+				END CASE;
+			END IF;		
+
+		-- Sucursales
+		ELSIF v_dominio = c_tipo_sucursal THEN
+			IF p_direccion = c_oracle_to_mysql THEN
+				CASE v_valor
+					WHEN 'AEROPUERTO' THEN RETURN 'Aeropuerto';
+					WHEN 'CIUDAD' THEN RETURN 'Urbana';
+					WHEN 'PATIO' THEN RETURN 'Patio';
+					WHEN 'TALLER' THEN RETURN 'Taller';
+					ELSE RETURN;
+				END CASE;
+			ELSE
+				CASE v_valor
+					WHEN 'AEROPUERTO' THEN RETURN 'AEROPUERTO';
+					WHEN 'URBANA' THEN RETURN 'CIUDAD';
+					WHEN 'PATIO' THEN RETURN 'PATIO';
+					WHEN 'TALLER' THEN RETURN 'TALLER';
+					ELSE RETURN;
+				END CASE;
+			END IF;
+
+		-- Modelo vehiculo
+		ELSIF v_dominio = c_categoria_modelo THEN
+			IF p_direccion = c_oracle_to_mysql THEN
+				CASE v_valor
+					WHEN 'ECONOMICO' THEN RETURN 'Económico';
+					WHEN 'SEDAN' THEN RETURN 'Sedán';
+					WHEN 'SUV' THEN RETURN 'SUV';
+					WHEN 'PICKUP' THEN RETURN 'Pickup';
+					WHEN 'VAN' THEN RETURN 'Van';
+					ELSE RETURN;
+				END CASE;
+			ELSE
+				CASE v_valor
+					WHEN 'ECONÓMICO' THEN RETURN 'ECONOMICO';
+					WHEN 'SEDÁN' THEN RETURN 'SEDAN';
+					WHEN 'SUV' THEN RETURN 'SUV';
+					WHEN 'PICKUP' THEN RETURN 'PICKUP';
+					WHEN 'VAN' THEN RETURN 'VAN';
+					ELSE RETURN;
+				END CASE;
+			END IF;
+
+		-- Estado vehiculo
+		ELSIF v_dominio = c_estado_vehiculo THEN
+			IF p_direccion = c_oracle_to_mysql THEN
+				CASE v_valor
+					WHEN 'DISPONIBLE' THEN RETURN 'Disponible';
+					WHEN 'RENTADO' THEN RETURN 'Rentado';
+					WHEN 'MANTENIMIENTO' THEN RETURN 'Mantenimiento';
+					WHEN 'RETENIDO' THEN RETURN 'Retenido';
+					WHEN 'BAJA' THEN RETURN 'Baja';
+					ELSE RETURN;
+				END CASE;
+			ELSE
+				CASE v_valor
+					WHEN 'DISPONIBLE' THEN RETURN 'DISPONIBLE';
+					WHEN 'RENTADO' THEN RETURN 'RENTADO';
+					WHEN 'MANTENIMIENTO' THEN RETURN 'MANTENIMIENTO';
+					WHEN 'RETENIDO' THEN RETURN 'RETENIDO';
+					WHEN 'BAJA' THEN RETURN 'BAJA';
+					ELSE RETURN;
+				END CASE;
+			END IF;
+
+		-- Estado contrato
+		ELSIF v_dominio = c_estado_contrato THEN
+			IF p_direccion = c_oracle_to_mysql THEN
+				CASE v_valor
+					WHEN 'RESERVADO' THEN RETURN 'Reservado';
+					WHEN 'ACTIVO' THEN RETURN 'En curso';
+					WHEN 'FINALIZADO' THEN RETURN 'Cerrado';
+					WHEN 'CANCELADO' THEN RETURN 'Cancelado';
+					ELSE RETURN;
+				END CASE;
+			ELSE
+				CASE v_valor
+					WHEN 'RESERVADO' THEN RETURN 'RESERVADO';
+					WHEN 'EN CURSO' THEN RETURN 'ACTIVO';
+					WHEN 'CERRADO' THEN RETURN 'FINALIZADO';
+					WHEN 'CANCELADO' THEN RETURN 'CANCELADO';
+					ELSE RETURN;
+				END CASE;
+			END IF;
+
+		-- Tipo servicio
+		ELSIF v_dominio = c_tipo_servicio THEN
+			IF p_direccion = c_oracle_to_mysql THEN
+				CASE v_valor
+					WHEN 'RENTA' THEN RETURN 'Renta';
+					WHEN 'SEGURO' THEN RETURN 'Seguro';
+					WHEN 'EQUIPO' THEN RETURN 'Equipo';
+					WHEN 'CONDUCTOR' THEN RETURN 'Chofer';
+					WHEN 'ENTREGA' THEN RETURN 'Entrega';
+					ELSE RETURN;
+				END CASE;
+			ELSE
+				CASE v_valor
+					WHEN 'RENTA' THEN RETURN 'RENTA';
+					WHEN 'SEGURO' THEN RETURN 'SEGURO';
+					WHEN 'EQUIPO' THEN RETURN 'EQUIPO';
+					WHEN 'CHOFER' THEN RETURN 'CONDUCTOR';
+					WHEN 'ENTREGA' THEN RETURN 'ENTREGA';
+					ELSE RETURN;
+				END CASE;
+			END IF;
+
+		-- Motivo traslado
+		ELSIF v_dominio = c_motivo_traslado THEN
+			IF p_direccion = c_oracle_to_mysql THEN
+				CASE v_valor
+					WHEN 'REBALANCEO' THEN RETURN 'Rebalanceo';
+					WHEN 'MANTENIMIENTO' THEN RETURN 'Mantenimiento';
+					WHEN 'DEVOLUCION' THEN RETURN 'Devolución';
+					ELSE RETURN;
+				END CASE;
+			ELSE
+				CASE v_valor
+					WHEN 'REBALANCEO' THEN RETURN 'REBALANCEO';
+					WHEN 'MANTENIMIENTO' THEN RETURN 'MANTENIMIENTO';
+					WHEN 'DEVOLUCIÓN' THEN RETURN 'DEVOLUCION';
+					ELSE RETURN;
+				END CASE;
+			END IF;
+
+		-- Si no se encuentra en la lista
+		ELSE
+			RETURN p_valor;
+		END IF;
+	END mapear_enum;
 
 END PKG_TRANSFORMACION;
 /

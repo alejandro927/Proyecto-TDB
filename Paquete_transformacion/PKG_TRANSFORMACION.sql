@@ -3,9 +3,22 @@ create or replace package PKG_TRANSFORMACION as
 	-- Constantes del negocio
 
 	-- Tasa de cambio
-	c_tasa_cambio constant NUMBER(10,4) := 24.80;
+	c_tasa_cambio CONSTANT NUMBER(10,4) := 24.80;
 	-- Diferencia horaria
-	c_offset_horas constant NUMBER :=6;
+	c_offset_horas CONSTANT NUMBER :=6;
+
+	-- Constantes de dominio
+	c_tipo_documento CONSTANT VARCHAR2(30) := 'TIPO_DOCUMENTO';
+	c_tipo_sucursal CONSTANT VARCHAR2(30) := 'TIPO_SUCURSAL';
+	c_categoria_modelo CONSTANT VARCHAR2(30) := 'CATEGORIA_MODELO';
+	c_estado_vehiculo CONSTANT VARCHAR2(30) := 'ESTADO_VEHICULO';
+	c_estado_contrato CONSTANT VARCHAR2(30) := 'ESTADO_CONTRATO';
+	c_tipo_servicio CONSTANT VARCHAR2(30) := 'TIPO_SERVICIO';
+	c_motivo_traslado CONSTANT VARCHAR2(30) := 'MOTIVO_TRASLADO';
+
+	-- Constantes de direccion
+	c_oracle_to_mysql CONSTANT VARCHAR2(30) := 'ORA_TO_MYSQL';
+	c_mysql_to_oracle CONSTANT VARCHAR2(30) := 'MYSQL_TO_ORA';
 
 	-- Transformaciones basicas
 
@@ -59,6 +72,10 @@ create or replace package PKG_TRANSFORMACION as
 
 	-- Pais mysql → oracle (Honduras → HN)
 	FUNCTION pais_mysql_to_oracle(p_pais IN VARCHAR2) RETURN CHAR DETERMINISTIC;
+
+	-- tranformacion de ENUMS
+
+	FUNCTION mapear_enum(p_dominio IN VARCHAR2, p_valor IN VARCHAR2, p_direccion IN VARCHAR2) RETURN VARCHAR2 DETERMINISTIC;
 
 END PKG_TRANSFORMACION;
 /
