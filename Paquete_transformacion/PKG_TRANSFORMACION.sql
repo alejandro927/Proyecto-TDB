@@ -1,11 +1,11 @@
 create or replace package PKG_TRANSFORMACION as
 
-	-- Constantes del negocio
+	-- Variables del negocio
 
 	-- Tasa de cambio
-	c_tasa_cambio CONSTANT NUMBER(10,4) := 24.80;
+	v_tasa_cambio NUMBER;
 	-- Diferencia horaria
-	c_offset_horas CONSTANT NUMBER :=6;
+	v_offset_horas NUMBER;
 
 	-- Constantes de dominio
 	c_tipo_documento CONSTANT VARCHAR2(30) := 'TIPO_DOCUMENTO';
@@ -29,10 +29,10 @@ create or replace package PKG_TRANSFORMACION as
 	FUNCTION bool_mysql_to_oracle(p_valor IN NUMBER) RETURN CHAR DETERMINISTIC;
 
 	-- Oracle date → mysql datetime (Hora local UTC-6 → UTC)
-	FUNCTION fecha_oracle_to_mysql(p_fecha IN DATE) RETURN TIMESTAMP DETERMINISTIC;
+	FUNCTION fecha_oracle_to_mysql(p_fecha IN DATE) RETURN TIMESTAMP;
 
 	-- Mysql datetime → oracle date (UTC → Hora local UTC-6)
-	FUNCTION fecha_mysql_to_oracle(p_fecha IN TIMESTAMP) RETURN DATE DETERMINISTIC;
+	FUNCTION fecha_mysql_to_oracle(p_fecha IN TIMESTAMP) RETURN DATE;
 
 	-- Truncar texto para evitar error en insercion en Oracle
 	FUNCTION truncar_texto(p_texto IN VARCHAR2, p_limite IN NUMBER) RETURN VARCHAR2 DETERMINISTIC;
@@ -54,10 +54,10 @@ create or replace package PKG_TRANSFORMACION as
 	-- Tranformaciones de moneda
 
 	-- HNL → USD
-	FUNCTION moneda_oracle_to_mysql(p_monto IN NUMBER) RETURN NUMBER DETERMINISTIC;
+	FUNCTION moneda_oracle_to_mysql(p_monto IN NUMBER) RETURN NUMBER;
 
 	-- USD → HNL
-	FUNCTION moneda_mysql_to_oracle(p_monto IN NUMBER) RETURN NUMBER DETERMINISTIC;
+	FUNCTION moneda_mysql_to_oracle(p_monto IN NUMBER) RETURN NUMBER;
 
 	-- Tranformaciones especificas
 

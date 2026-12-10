@@ -1,4 +1,24 @@
 create or replace PACKAGE BODY PKG_TRANSFORMACION AS
+	-- EN JOB DE ORACLE, ANTES DE EMPEZAR A PROCESAR LA BITACORA
+	-- PKG_TRANSFORMACION.cargar_parametros;
+
+	-- Cargar los parametros desde la tabla
+	PROCEDURE cargar_parametros IS
+	BEGIN
+		-- Leer tasa de cambio
+		SELECT valor_numerico INTO v_tasa_cambio
+		FROM parametros_replicacion
+		WHERE nombre_parametro = 'TASA_HNL_POR_USD';
+
+		-- Leer offset de tiempo
+		SELECT ABS(valor_numerico) INTO v_offset_horas -- ABS para que sea siempre positivo
+		FROM parametros_replicacion
+		WHERE nombre_parametro = 'OFFSET_HORAS_UTC';
+	EXCEPTION
+		WHEN NO_DATA_FOUND THEN
+			v_tasa_cambio := 24.80;
+			v_offset_horas := 6;
+	END cargar_parametros;
 
 	-- Transformaciones basicas
 
@@ -24,17 +44,17 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 	END bool_mysql_to_oracle;
 
 	-- Oracle date → mysql datetime (Hora local UTC-6 → UTC)
-	FUNCTION fecha_oracle_to_mysql(p_fecha IN DATE) RETURN TIMESTAMP DETERMINISTIC is 
+	FUNCTION fecha_oracle_to_mysql(p_fecha IN DATE) RETURN TIMESTAMP is 
 	begin
 		-- Sumar 6 horas y se castea a TIMESTAMP para precision
-		RETURN CAST(p_fecha + (c_offset_horas/24) AS TIMESTAMP);
+		RETURN CAST(p_fecha + (v_offset_horas/24) AS TIMESTAMP);
 	END fecha_oracle_to_mysql;
 
 	-- Mysql datetime → oracle date (UTC → Hora local UTC-6)
-	FUNCTION fecha_mysql_to_oracle(p_fecha IN TIMESTAMP) RETURN DATE DETERMINISTIC is 
+	FUNCTION fecha_mysql_to_oracle(p_fecha IN TIMESTAMP) RETURN DATE is 
 	begin
 		-- Restar 6 horas y se castea a DATE para evitar microsegundos y un error en oracle
-		RETURN CAST(p_fecha - (c_offset_horas/24) AS DATE);
+		RETURN CAST(p_fecha - (v_offset_horas/24) AS DATE);
 	END fecha_mysql_to_oracle;
 
 	-- Truncar texto para evitar error en insercion en Oracle
@@ -86,7 +106,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 		ELSIF p_porcentaje BETWEEN 38 AND 62 THEN
 			RETURN '1/2';
 		ELSIF p_porcentaje BETWEEN 63 AND 87 THEN
-			RETURN '3/2';
+			RETURN '3/4';
 		ELSIF p_porcentaje BETWEEN 88 AND 100 THEN
 			RETURN 'Lleno';
 		ELSE
@@ -111,20 +131,20 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 	-- Tranformaciones de moneda
 
 	-- HNL → USD
-	FUNCTION moneda_oracle_to_mysql(p_monto IN NUMBER) RETURN NUMBER DETERMINISTIC IS
+	FUNCTION moneda_oracle_to_mysql(p_monto IN NUMBER) RETURN NUMBER IS
 		v_resultado NUMBER(12,2);
 	BEGIN
 		-- (monto/tasa, redondeado a 2 decimales)
-		v_resultado := CAST(ROUND(p_monto/c_tasa_cambio, 2) AS NUMBER(12,2));
+		v_resultado := CAST(ROUND(p_monto/v_tasa_cambio, 2) AS NUMBER(12,2));
 		RETURN v_resultado;
 	END moneda_oracle_to_mysql;
 
 	-- USD → HNL
-	FUNCTION moneda_mysql_to_oracle(p_monto IN NUMBER) RETURN NUMBER DETERMINISTIC IS
+	FUNCTION moneda_mysql_to_oracle(p_monto IN NUMBER) RETURN NUMBER IS
 		v_resultado NUMBER(12,2);
 	BEGIN
 		-- (monto*tasa, redondeado a 2 decimales)
-		v_resultado := CAST(ROUND(p_monto*c_tasa_cambio, 2) AS NUMBER(12,2));
+		v_resultado := CAST(ROUND(p_monto*v_tasa_cambio, 2) AS NUMBER(12,2));
 		RETURN v_resultado;
 	END moneda_mysql_to_oracle;
 
@@ -145,7 +165,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 	FUNCTION placa_mysql_to_oracle(p_placa IN VARCHAR2) RETURN VARCHAR2 DETERMINISTIC IS
 	BEGIN
 		-- Quitar el guion
-		IF p_placa IS NOT NULL
+		IF p_placa IS NOT NULL THEN
 			RETURN REPLACE(p_placa, '-', '');
 		ELSE
 			RETURN p_placa;
@@ -200,14 +220,14 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'DNI' THEN RETURN 'Identidad';
 					WHEN 'PAS' THEN RETURN 'Pasaporte';
 					WHEN 'RTN' THEN RETURN 'RTN';
-					ELSE RETURN;
+					ELSE RETURN p_valor;
 				END CASE;
 			ELSE
 				CASE v_valor
 					WHEN 'IDENTIDAD' THEN RETURN 'DNI';
 					WHEN 'PASAPORTE' THEN RETURN 'PAS';
 					WHEN 'RTN' THEN RETURN 'RTN';
-					ELSE RETURN;
+					ELSE RETURN v_valor;
 				END CASE;
 			END IF;		
 
@@ -219,7 +239,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'CIUDAD' THEN RETURN 'Urbana';
 					WHEN 'PATIO' THEN RETURN 'Patio';
 					WHEN 'TALLER' THEN RETURN 'Taller';
-					ELSE RETURN;
+					ELSE RETURN p_valor;
 				END CASE;
 			ELSE
 				CASE v_valor
@@ -227,7 +247,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'URBANA' THEN RETURN 'CIUDAD';
 					WHEN 'PATIO' THEN RETURN 'PATIO';
 					WHEN 'TALLER' THEN RETURN 'TALLER';
-					ELSE RETURN;
+					ELSE RETURN v_valor;
 				END CASE;
 			END IF;
 
@@ -240,7 +260,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'SUV' THEN RETURN 'SUV';
 					WHEN 'PICKUP' THEN RETURN 'Pickup';
 					WHEN 'VAN' THEN RETURN 'Van';
-					ELSE RETURN;
+					ELSE RETURN p_valor;
 				END CASE;
 			ELSE
 				CASE v_valor
@@ -249,7 +269,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'SUV' THEN RETURN 'SUV';
 					WHEN 'PICKUP' THEN RETURN 'PICKUP';
 					WHEN 'VAN' THEN RETURN 'VAN';
-					ELSE RETURN;
+					ELSE RETURN v_valor;
 				END CASE;
 			END IF;
 
@@ -262,7 +282,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'MANTENIMIENTO' THEN RETURN 'Mantenimiento';
 					WHEN 'RETENIDO' THEN RETURN 'Retenido';
 					WHEN 'BAJA' THEN RETURN 'Baja';
-					ELSE RETURN;
+					ELSE RETURN p_valor;
 				END CASE;
 			ELSE
 				CASE v_valor
@@ -271,7 +291,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'MANTENIMIENTO' THEN RETURN 'MANTENIMIENTO';
 					WHEN 'RETENIDO' THEN RETURN 'RETENIDO';
 					WHEN 'BAJA' THEN RETURN 'BAJA';
-					ELSE RETURN;
+					ELSE RETURN v_valor;
 				END CASE;
 			END IF;
 
@@ -283,7 +303,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'ACTIVO' THEN RETURN 'En curso';
 					WHEN 'FINALIZADO' THEN RETURN 'Cerrado';
 					WHEN 'CANCELADO' THEN RETURN 'Cancelado';
-					ELSE RETURN;
+					ELSE RETURN p_valor;
 				END CASE;
 			ELSE
 				CASE v_valor
@@ -291,7 +311,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'EN CURSO' THEN RETURN 'ACTIVO';
 					WHEN 'CERRADO' THEN RETURN 'FINALIZADO';
 					WHEN 'CANCELADO' THEN RETURN 'CANCELADO';
-					ELSE RETURN;
+					ELSE RETURN v_valor;
 				END CASE;
 			END IF;
 
@@ -304,7 +324,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'EQUIPO' THEN RETURN 'Equipo';
 					WHEN 'CONDUCTOR' THEN RETURN 'Chofer';
 					WHEN 'ENTREGA' THEN RETURN 'Entrega';
-					ELSE RETURN;
+					ELSE RETURN p_valor;
 				END CASE;
 			ELSE
 				CASE v_valor
@@ -313,7 +333,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'EQUIPO' THEN RETURN 'EQUIPO';
 					WHEN 'CHOFER' THEN RETURN 'CONDUCTOR';
 					WHEN 'ENTREGA' THEN RETURN 'ENTREGA';
-					ELSE RETURN;
+					ELSE RETURN v_valor;
 				END CASE;
 			END IF;
 
@@ -324,14 +344,14 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 					WHEN 'REBALANCEO' THEN RETURN 'Rebalanceo';
 					WHEN 'MANTENIMIENTO' THEN RETURN 'Mantenimiento';
 					WHEN 'DEVOLUCION' THEN RETURN 'Devolución';
-					ELSE RETURN;
+					ELSE RETURN p_valor;
 				END CASE;
 			ELSE
 				CASE v_valor
 					WHEN 'REBALANCEO' THEN RETURN 'REBALANCEO';
 					WHEN 'MANTENIMIENTO' THEN RETURN 'MANTENIMIENTO';
 					WHEN 'DEVOLUCIÓN' THEN RETURN 'DEVOLUCION';
-					ELSE RETURN;
+					ELSE RETURN v_valor;
 				END CASE;
 			END IF;
 
