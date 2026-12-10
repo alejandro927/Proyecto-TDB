@@ -29,6 +29,9 @@
 --   3) Si performance_schema no esta disponible, cada cambio es su propia
 --      transaccion de un solo evento.
 --
+-- Las fechas del JSON van con el formato de Oracle (con la T en medio),
+-- asi del otro lado se leen sin problema.
+--
 -- ARCHIVO GENERADO: si cambia el esquema (adenda de la semana 6) se
 -- actualiza la lista de columnas y se vuelve a generar.
 -- =====================================================================
@@ -165,9 +168,9 @@ BEGIN
             'pais', NEW.pais,
             'licencia_valida', NEW.licencia_valida,
             'es_corporativo', NEW.es_corporativo,
-            'fecha_alta', NEW.fecha_alta,
+            'fecha_alta', DATE_FORMAT(NEW.fecha_alta, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         NULL, NEW.version_registro);
 END$$
@@ -198,9 +201,9 @@ BEGIN
             'pais', OLD.pais,
             'licencia_valida', OLD.licencia_valida,
             'es_corporativo', OLD.es_corporativo,
-            'fecha_alta', OLD.fecha_alta,
+            'fecha_alta', DATE_FORMAT(OLD.fecha_alta, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         JSON_OBJECT('cliente_id', NEW.cliente_id,
             'nombre_cliente', NEW.nombre_cliente,
@@ -211,9 +214,9 @@ BEGIN
             'pais', NEW.pais,
             'licencia_valida', NEW.licencia_valida,
             'es_corporativo', NEW.es_corporativo,
-            'fecha_alta', NEW.fecha_alta,
+            'fecha_alta', DATE_FORMAT(NEW.fecha_alta, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         OLD.version_registro, NEW.version_registro);
 END$$
@@ -234,9 +237,9 @@ BEGIN
             'pais', OLD.pais,
             'licencia_valida', OLD.licencia_valida,
             'es_corporativo', OLD.es_corporativo,
-            'fecha_alta', OLD.fecha_alta,
+            'fecha_alta', DATE_FORMAT(OLD.fecha_alta, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         NULL,
         OLD.version_registro, NULL);
@@ -279,7 +282,7 @@ BEGIN
             'categoria', NEW.categoria,
             'capacidad_maxima', NEW.capacidad_maxima,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         NULL, NEW.version_registro);
 END$$
@@ -304,7 +307,7 @@ BEGIN
             'categoria', OLD.categoria,
             'capacidad_maxima', OLD.capacidad_maxima,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         JSON_OBJECT('centro_id', NEW.centro_id,
             'nombre_centro', NEW.nombre_centro,
@@ -313,7 +316,7 @@ BEGIN
             'categoria', NEW.categoria,
             'capacidad_maxima', NEW.capacidad_maxima,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         OLD.version_registro, NEW.version_registro);
 END$$
@@ -332,7 +335,7 @@ BEGIN
             'categoria', OLD.categoria,
             'capacidad_maxima', OLD.capacidad_maxima,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         NULL,
         OLD.version_registro, NULL);
@@ -375,7 +378,7 @@ BEGIN
             'pasajeros', NEW.pasajeros,
             'tarifa_dia_usd', NEW.tarifa_dia_usd,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         NULL, NEW.version_registro);
 END$$
@@ -400,7 +403,7 @@ BEGIN
             'pasajeros', OLD.pasajeros,
             'tarifa_dia_usd', OLD.tarifa_dia_usd,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         JSON_OBJECT('tipo_id', NEW.tipo_id,
             'fabricante', NEW.fabricante,
@@ -409,7 +412,7 @@ BEGIN
             'pasajeros', NEW.pasajeros,
             'tarifa_dia_usd', NEW.tarifa_dia_usd,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         OLD.version_registro, NEW.version_registro);
 END$$
@@ -428,7 +431,7 @@ BEGIN
             'pasajeros', OLD.pasajeros,
             'tarifa_dia_usd', OLD.tarifa_dia_usd,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         NULL,
         OLD.version_registro, NULL);
@@ -475,7 +478,7 @@ BEGIN
             'es_automatico', NEW.es_automatico,
             'estado', NEW.estado,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         NULL, NEW.version_registro);
 END$$
@@ -504,7 +507,7 @@ BEGIN
             'es_automatico', OLD.es_automatico,
             'estado', OLD.estado,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         JSON_OBJECT('unidad_id', NEW.unidad_id,
             'placa', NEW.placa,
@@ -515,7 +518,7 @@ BEGIN
             'es_automatico', NEW.es_automatico,
             'estado', NEW.estado,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         OLD.version_registro, NEW.version_registro);
 END$$
@@ -536,7 +539,7 @@ BEGIN
             'es_automatico', OLD.es_automatico,
             'estado', OLD.estado,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         NULL,
         OLD.version_registro, NULL);
@@ -575,9 +578,9 @@ BEGIN
             'unidad_id', NEW.unidad_id,
             'centro_id', NEW.centro_id,
             'combustible', NEW.combustible,
-            'fecha_modificacion', NEW.fecha_modificacion,
+            'fecha_modificacion', DATE_FORMAT(NEW.fecha_modificacion, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         NULL, NEW.version_registro);
 END$$
@@ -598,17 +601,17 @@ BEGIN
             'unidad_id', OLD.unidad_id,
             'centro_id', OLD.centro_id,
             'combustible', OLD.combustible,
-            'fecha_modificacion', OLD.fecha_modificacion,
+            'fecha_modificacion', DATE_FORMAT(OLD.fecha_modificacion, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         JSON_OBJECT('posicion_id', NEW.posicion_id,
             'unidad_id', NEW.unidad_id,
             'centro_id', NEW.centro_id,
             'combustible', NEW.combustible,
-            'fecha_modificacion', NEW.fecha_modificacion,
+            'fecha_modificacion', DATE_FORMAT(NEW.fecha_modificacion, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         OLD.version_registro, NEW.version_registro);
 END$$
@@ -624,9 +627,9 @@ BEGIN
             'unidad_id', OLD.unidad_id,
             'centro_id', OLD.centro_id,
             'combustible', OLD.combustible,
-            'fecha_modificacion', OLD.fecha_modificacion,
+            'fecha_modificacion', DATE_FORMAT(OLD.fecha_modificacion, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         NULL,
         OLD.version_registro, NULL);
@@ -670,12 +673,12 @@ BEGIN
             'unidad_id', NEW.unidad_id,
             'centro_salida', NEW.centro_salida,
             'centro_retorno', NEW.centro_retorno,
-            'fecha_salida', NEW.fecha_salida,
-            'fecha_retorno', NEW.fecha_retorno,
+            'fecha_salida', DATE_FORMAT(NEW.fecha_salida, '%Y-%m-%dT%H:%i:%s'),
+            'fecha_retorno', DATE_FORMAT(NEW.fecha_retorno, '%Y-%m-%dT%H:%i:%s'),
             'estatus', NEW.estatus,
             'nivel_prioridad', NEW.nivel_prioridad,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         NULL, NEW.version_registro);
 END$$
@@ -701,24 +704,24 @@ BEGIN
             'unidad_id', OLD.unidad_id,
             'centro_salida', OLD.centro_salida,
             'centro_retorno', OLD.centro_retorno,
-            'fecha_salida', OLD.fecha_salida,
-            'fecha_retorno', OLD.fecha_retorno,
+            'fecha_salida', DATE_FORMAT(OLD.fecha_salida, '%Y-%m-%dT%H:%i:%s'),
+            'fecha_retorno', DATE_FORMAT(OLD.fecha_retorno, '%Y-%m-%dT%H:%i:%s'),
             'estatus', OLD.estatus,
             'nivel_prioridad', OLD.nivel_prioridad,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         JSON_OBJECT('contrato_id', NEW.contrato_id,
             'cliente_id', NEW.cliente_id,
             'unidad_id', NEW.unidad_id,
             'centro_salida', NEW.centro_salida,
             'centro_retorno', NEW.centro_retorno,
-            'fecha_salida', NEW.fecha_salida,
-            'fecha_retorno', NEW.fecha_retorno,
+            'fecha_salida', DATE_FORMAT(NEW.fecha_salida, '%Y-%m-%dT%H:%i:%s'),
+            'fecha_retorno', DATE_FORMAT(NEW.fecha_retorno, '%Y-%m-%dT%H:%i:%s'),
             'estatus', NEW.estatus,
             'nivel_prioridad', NEW.nivel_prioridad,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         OLD.version_registro, NEW.version_registro);
 END$$
@@ -735,12 +738,12 @@ BEGIN
             'unidad_id', OLD.unidad_id,
             'centro_salida', OLD.centro_salida,
             'centro_retorno', OLD.centro_retorno,
-            'fecha_salida', OLD.fecha_salida,
-            'fecha_retorno', OLD.fecha_retorno,
+            'fecha_salida', DATE_FORMAT(OLD.fecha_salida, '%Y-%m-%dT%H:%i:%s'),
+            'fecha_retorno', DATE_FORMAT(OLD.fecha_retorno, '%Y-%m-%dT%H:%i:%s'),
             'estatus', OLD.estatus,
             'nivel_prioridad', OLD.nivel_prioridad,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         NULL,
         OLD.version_registro, NULL);
@@ -779,13 +782,13 @@ BEGIN
         NULL,
         JSON_OBJECT('factura_id', NEW.factura_id,
             'contrato_id', NEW.contrato_id,
-            'fecha', NEW.fecha,
+            'fecha', DATE_FORMAT(NEW.fecha, '%Y-%m-%dT%H:%i:%s'),
             'subtotal_usd', NEW.subtotal_usd,
             'impuesto_usd', NEW.impuesto_usd,
             'monto_total_usd', NEW.monto_total_usd,
             'comentarios', LEFT(NEW.comentarios, 2000),
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         NULL, NEW.version_registro);
 END$$
@@ -806,23 +809,23 @@ BEGIN
             IF(NOT (OLD.eliminado <=> NEW.eliminado), '"eliminado"', NULL)), ']'),
         JSON_OBJECT('factura_id', OLD.factura_id,
             'contrato_id', OLD.contrato_id,
-            'fecha', OLD.fecha,
+            'fecha', DATE_FORMAT(OLD.fecha, '%Y-%m-%dT%H:%i:%s'),
             'subtotal_usd', OLD.subtotal_usd,
             'impuesto_usd', OLD.impuesto_usd,
             'monto_total_usd', OLD.monto_total_usd,
             'comentarios', LEFT(OLD.comentarios, 2000),
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         JSON_OBJECT('factura_id', NEW.factura_id,
             'contrato_id', NEW.contrato_id,
-            'fecha', NEW.fecha,
+            'fecha', DATE_FORMAT(NEW.fecha, '%Y-%m-%dT%H:%i:%s'),
             'subtotal_usd', NEW.subtotal_usd,
             'impuesto_usd', NEW.impuesto_usd,
             'monto_total_usd', NEW.monto_total_usd,
             'comentarios', LEFT(NEW.comentarios, 2000),
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         OLD.version_registro, NEW.version_registro);
 END$$
@@ -836,13 +839,13 @@ BEGIN
         NULL,
         JSON_OBJECT('factura_id', OLD.factura_id,
             'contrato_id', OLD.contrato_id,
-            'fecha', OLD.fecha,
+            'fecha', DATE_FORMAT(OLD.fecha, '%Y-%m-%dT%H:%i:%s'),
             'subtotal_usd', OLD.subtotal_usd,
             'impuesto_usd', OLD.impuesto_usd,
             'monto_total_usd', OLD.monto_total_usd,
             'comentarios', LEFT(OLD.comentarios, 2000),
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         NULL,
         OLD.version_registro, NULL);
@@ -883,7 +886,7 @@ BEGIN
             'autorizacion_previa', NEW.autorizacion_previa,
             'categoria', NEW.categoria,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         NULL, NEW.version_registro);
 END$$
@@ -906,7 +909,7 @@ BEGIN
             'autorizacion_previa', OLD.autorizacion_previa,
             'categoria', OLD.categoria,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         JSON_OBJECT('extra_id', NEW.extra_id,
             'detalle', NEW.detalle,
@@ -914,7 +917,7 @@ BEGIN
             'autorizacion_previa', NEW.autorizacion_previa,
             'categoria', NEW.categoria,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         OLD.version_registro, NEW.version_registro);
 END$$
@@ -932,7 +935,7 @@ BEGIN
             'autorizacion_previa', OLD.autorizacion_previa,
             'categoria', OLD.categoria,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         NULL,
         OLD.version_registro, NULL);
@@ -972,7 +975,7 @@ BEGIN
             'subtotal_usd', NEW.subtotal_usd,
             'incluye_impuesto', NEW.incluye_impuesto,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         NULL, NEW.version_registro);
 END$$
@@ -994,7 +997,7 @@ BEGIN
             'subtotal_usd', OLD.subtotal_usd,
             'incluye_impuesto', OLD.incluye_impuesto,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         JSON_OBJECT('factura_id', NEW.factura_id,
             'extra_id', NEW.extra_id,
@@ -1002,7 +1005,7 @@ BEGIN
             'subtotal_usd', NEW.subtotal_usd,
             'incluye_impuesto', NEW.incluye_impuesto,
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         OLD.version_registro, NEW.version_registro);
 END$$
@@ -1020,7 +1023,7 @@ BEGIN
             'subtotal_usd', OLD.subtotal_usd,
             'incluye_impuesto', OLD.incluye_impuesto,
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         NULL,
         OLD.version_registro, NULL);
@@ -1063,9 +1066,9 @@ BEGIN
             'centro_destino', NEW.centro_destino,
             'km_recorridos', NEW.km_recorridos,
             'motivo', NEW.motivo,
-            'fecha_movimiento', NEW.fecha_movimiento,
+            'fecha_movimiento', DATE_FORMAT(NEW.fecha_movimiento, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         NULL, NEW.version_registro);
 END$$
@@ -1090,9 +1093,9 @@ BEGIN
             'centro_destino', OLD.centro_destino,
             'km_recorridos', OLD.km_recorridos,
             'motivo', OLD.motivo,
-            'fecha_movimiento', OLD.fecha_movimiento,
+            'fecha_movimiento', DATE_FORMAT(OLD.fecha_movimiento, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         JSON_OBJECT('movimiento_id', NEW.movimiento_id,
             'unidad_id', NEW.unidad_id,
@@ -1100,9 +1103,9 @@ BEGIN
             'centro_destino', NEW.centro_destino,
             'km_recorridos', NEW.km_recorridos,
             'motivo', NEW.motivo,
-            'fecha_movimiento', NEW.fecha_movimiento,
+            'fecha_movimiento', DATE_FORMAT(NEW.fecha_movimiento, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', NEW.version_registro,
-            'fecha_ultima_mod_utc', NEW.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(NEW.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', NEW.eliminado),
         OLD.version_registro, NEW.version_registro);
 END$$
@@ -1120,9 +1123,9 @@ BEGIN
             'centro_destino', OLD.centro_destino,
             'km_recorridos', OLD.km_recorridos,
             'motivo', OLD.motivo,
-            'fecha_movimiento', OLD.fecha_movimiento,
+            'fecha_movimiento', DATE_FORMAT(OLD.fecha_movimiento, '%Y-%m-%dT%H:%i:%s'),
             'version_registro', OLD.version_registro,
-            'fecha_ultima_mod_utc', OLD.fecha_ultima_mod_utc,
+            'fecha_ultima_mod_utc', DATE_FORMAT(OLD.fecha_ultima_mod_utc, '%Y-%m-%dT%H:%i:%s.%f'),
             'eliminado', OLD.eliminado),
         NULL,
         OLD.version_registro, NULL);
