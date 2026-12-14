@@ -1,24 +1,30 @@
 import { useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Login from './Login';
+import Layout from './Layout';
 import Dashboard from './Dashboard';
+import Conflictos from './Conflictos';
+import DLQ from './DLQ';
+import Reconciliacion from './Reconciliacion';
 
 export default function App() {
-  const [rol, setRol] = useState(null);
-
-  if (!rol) {
-    return <Login onLogin={setRol} />;
-  }
+  const [rol, setRol] = useState(null);//null, operador, auditor
 
   return (
-    <div>
-      <Dashboard rol={rol}/>
-      //Cerrar sesion
-      <div className="fixed bottom-4 right-4">
-        <button onClick={() => setRol(null)} className="bg-red-500 text-white px-4 py-2 rounded-full shadow-lg hover:bg-red-600">
-          Cerrar Sesión
-        </button>
-      </div>
-    </div>
-    
+    <BrowserRouter>
+      <Routes>
+        {/*Ruta publica*/}
+        <Route path="/" element={!rol ? <Login onLogin={setRol} /> : <Navigate to="/dashboard" />} />
+        {/*Rutas privadas*/}
+        <Route element={rol ? <Layout rol={rol} setRol={setRol} /> : <Navigate to="/" />}>
+          <Route path="/dashboard" element={<Dashboard rol={rol} />} />
+          <Route path="/conflictos" element={<Conflictos rol={rol} />} />
+          <Route path="/dlq" element={<DLQ rol={rol} />} />
+          <Route path="/reconciliacion" element={<Reconciliacion rol={rol} />} />
+        </Route>
+        {/*Cualquier otra ruta*/}
+        <Route path="*" element={<Navigate to={rol ? "/dashboard" : "/"} />} />
+      </Routes>
+    </BrowserRouter>
   );
 }

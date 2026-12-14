@@ -1,5 +1,8 @@
 const oracledb = require('oracledb');
-const mydql = require('mysql2/promise')
+const mysql = require('mysql2/promise')
+
+// Para que Oracle devuelva objetos JSON en lugar de arreglos
+oracledb.outFormat = oracledb.OUT_FORMAT_OBJECT;
 
 //Configurar Oracle
 const configOracle = {

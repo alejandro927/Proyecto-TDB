@@ -1,7 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
-const apiRouters = require('./src/routers/api');
+const apiRouters = require('./src/routes/api');
 
 const app = express();
 

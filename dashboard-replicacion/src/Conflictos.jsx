@@ -1,0 +1,222 @@
+import React, { useState, useEffect } from 'react';
+import { AlertTriangle, CheckCircle, ArrowLeftRight, XCircle, RefreshCw } from 'lucide-react';
+import { maskJSONData } from './utils/masking';
+import { fetchConflictos, resolverConflicto } from './services/api';
+
+//Datos simulados
+const conflictosRespaldo = [
+    {
+        id_evento: 'a1b2c3d4-0001-4000-8000-000000000001',
+        tabla_afectada: 'clientes_flota / cliente_renta',
+        fecha_hora_utc: '2026-11-20T14:30:00Z',
+        datos_oracle: { id_cliente: 101, nombre_completo: 'Luis Fernando Andino Reyes', num_documento: '0801198809876', telefono: '+504 9712-3344', correo: 'luis.andino@correo.hn' },
+        datos_mysql: { cliente_id: 202, nombre_cliente: 'Luis F. Andino R.', documento: '0801198809876', telefono_contacto: '+504 9712-3344', email: 'luis.andino@correo.hn' }
+    }
+];
+
+export default function Conflictos() {
+    const [conflictoSelect, setConflictoSelect] = useState(null);
+    const [conflictos, setConflictos] = useState([]);
+    const [modoEdit, setModoEdit] = useState(false);
+    const [datosEdit, setDatosEdit] = useState(null);
+
+    const [cargando, setCargando] = useState(true);
+    const [error, setError] = useState(null);
+
+    //Cargar datos del backend
+    const cargarConflictos = async () => {
+        setCargando(true);
+        setError(null);
+        try {
+            const data = await fetchConflictos();
+            setConflictos(data);
+        } catch (err) {
+            console.warn("Backend no disponible o ruta no implementada. Usando datos de respaldo.", err);
+            setConflictos(conflictosRespaldo);
+            setError("No se pudo conectar al servidor. Mostrando datos de prueba");
+        }
+        finally {
+            setCargando(false);
+        }
+    };
+
+    useEffect(() => {
+        cargarConflictos();
+    }, []);
+
+    //Funcion para iniciar la resolucion
+    const handleResolver = async (idEvent, ganador, datosManuales = null) => {
+        try {
+            await resolverConflicto(idEvent, ganador, datosManuales);
+            alert(`Conflicto ${idEvent} resuelto, Ganador: ${ganador}`);
+
+            //Recargar la lista para que el conflicto desaparezca
+            setConflictoSelect(null);
+            setModoEdit(false);
+            cargarConflictos();
+        } catch (err) {
+            alert(`Error al resolver: ${err.message}`);
+        }
+    };
+
+    //Modo manual
+    const handleEditarManual = (datos) => {
+        setDatosEdit({ ...datos });
+        setModoEdit(true);
+    };
+
+    if (cargando) {
+        return (
+            <div className="p-10 flex flex-col items-center justify-center text-gray-500">
+                <RefreshCw className="animate-spin mb-4 text-blue-500" size={32} />
+                <p>Cargando conflictos desde bitacora...</p>
+            </div>
+        );
+    }
+    return (
+        <div className="p-6">
+            <header className="mb-6">
+                <h1 className="text-3xl font-bold text-gray-800 flex items-center gap-3">
+                    <AlertTriangle className="text-yellow-500" size={32} />
+                    Gestión de Conflictos
+                </h1>
+                <p className="text-gray-600 mt-2">Se presentan los eventos que presentaron modificaciones simultaneas en ambos motores. Seleccione la version a prevalecer.</p>
+
+                {/*Mensaje de advertencia si backend falla*/}
+                {error && (
+                    <div className="mt-4 bg-yellow-50 border border-yellow-200 text-yellow-700 px-4 py-2 rounded-lg text-sm">
+                        {error}
+                    </div>
+                )}
+            </header>
+            {/*Lista de conflictos*/}
+            {!conflictoSelect && (
+                <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+                    {conflictos.length === 0 ? (
+                        <div className="p-10 text-center text-gray-500">
+                            <CheckCircle className="text-green-500 mx-auto mb-4" size={48} />
+                            <p className="text-lg font-semibold">¡Todo en orden!</p>
+                            <p>No hay conflictos pendientes por resolver.</p>
+                        </div>) :
+                        (<table className="w-full text-left border-collapse">
+                            <thead className="bg-gray-50 text-gray-600 text-sm">
+                                <tr>
+                                    <th className="px-4 py-3">ID Evento</th>
+                                    <th className="px-4 py-3">Tabla Afectada</th>
+                                    <th className="px-4 py-3">Fecha/Hora UTC</th>
+                                    <th className="px-4 py-3">Accion</th>
+                                </tr>
+                            </thead>
+                            <tbody className="bg-gray-50 text-gray-600 text-sm">
+                                {conflictos.map((conflicto) => (
+                                    <tr key={conflicto.id_evento} className="border-b text-sm hover:bg-gray-50">
+                                        <td className="px-4 py-3 font-mono text-xs">{conflicto.id_evento}</td>
+                                        <td className="px-4 py-3 font-semibold text-xs">{conflicto.tabla_afectada}</td>
+                                        <td className="px-4 py-3">{new Date(conflicto.fecha_hora_utc).toLocaleString()}</td>
+                                        <td className="px-4 py-3 text-center">
+                                            <button className="bg-blue-600 text-white px-3 py-1 text-xs font-bold hover:bg-blue-700 flex items-center gap-1 mx-auto" onClick={() => setConflictoSelect(conflicto)}>
+                                                <ArrowLeftRight size={14} /> Ver Detalle
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                        )}
+                </div>
+            )}
+
+            {/* Detalle de conflicto*/}
+            {conflictoSelect && (
+                <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+                    <div className="flex items-center justify-between mb-6 border-b pb-4">
+                        <div>
+                            <h2 className="text-xl font-bold text-gray-800"> Conflicto en: {conflictoSelect.tabla_afectada}</h2>
+                            <p className="text-sm text-gray-500 font-mono">ID: {conflictoSelect.id_evento}</p>
+                        </div>
+                        <button onClick={() => setConflictoSelect(null)} className="text-gray-500 hover:text-gray-800 text-sm font-semibold"> &larr;Volver a la lista
+                        </button>
+                    </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        {/*Columna izquierda Oracle */}
+                        <div className="border-2 border-indigo-200 rounded-xl overflow-hidden">
+                            <div className="bg-indigo-600 text-white p-3 text-center font-bold">
+                                Version Oracle (RutaSur)
+                            </div>
+                            <div className="p-4 bg-indigo-50">
+                                <pre className="text-xs text-indigo-900 whitespace-pre-wrap font-mono">
+                                    {JSON.stringify(maskJSONData(conflictoSelect.datos_oracle), null, 2)}
+                                </pre>
+                            </div>
+                            <div className="p-3 border-t border-indigo-200 bg-white">
+                                <button
+                                    onClick={() => handleResolver(conflictoSelect.id_evento, 'ORACLE')}
+                                    className="w-full bg-indigo-600 text-white py-2 rounded-lg font-bold hover:bg-indigo-700 flex justify-center items-center gap-2"
+                                >
+                                    <CheckCircle size={18} /> Elegir Version Oracle
+                                </button>
+                            </div>
+                        </div>
+                        {/*Columna Derecha MySQL */}
+                        <div className="border-2 border-orange-200 rounded-xl overflow-hidden">
+                            <div className="bg-orange-500 text-white p-3 text-center font-bold">
+                                Version MySQL (FlotaMax)
+                            </div>
+                            <div className="p-4 bg-orange-50">
+                                <pre className="text-xs text-orange-900 whitespace-pre-wrap font-mono">
+                                    {JSON.stringify(maskJSONData(conflictoSelect.datos_mysql), null, 2)}
+                                </pre>
+                            </div>
+                            <div className="p-3 border-t border-orange-200 bg-white">
+                                <button
+                                    onClick={() => handleResolver(conflictoSelect.id_evento, 'MYSQL')}
+                                    className="w-full bg-orange-500 text-white py-2 rounded-lg font-bold hover:bg-orange-600 flex justify-center items-center gap-2"
+                                >
+                                    <CheckCircle size={18} /> Elegir version MySQL
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    {/*Edicion manual */}
+                    <div className="mt-6 text-center">
+                        <button
+                            onClick={() => handleEditarManual(conflictoSelect.datos_mysql)}
+                            className="text-sm text-gray-600 border border-gray-300 px-4 py-2 rounded-lg hover:bg-gray-50 transition"
+                        >
+                            Editar resultado manualmente
+                        </button>
+                    </div>
+                    {/*Modal de edicion manual */}
+                    {modoEdit && (
+                    <div className="mt-6 bg-gray-50 p-6 rounded-xl border border-gray-300">
+                        <h3 className="font-bold text-gray-800 mb-4">Editar el resultado final</h3>
+                        <p className="text-sm text-gray-500 mb-4">
+                            Escribe el JSON que cosidere correcto. Los datos enmascarados no se modifican en la base hasta que se guarden.
+                        </p>
+                        <textarea
+                            className="w-full h-64 p-3 font-mono text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" value={JSON.stringify(datosEdit, null, 2)} onChange={(e) => {
+                                try {
+                                    setDatosEdit(JSON.parse(e.target.value));
+                                } catch (error) {
+                                    {/*Errores de tipeo ignorados momentaneamente*/ }
+                                }
+                            }}
+                        />
+                        <div className="flex justify-end gap-3 mt-4">
+                            <button onClick={() => setModoEdit(false)} className="px-4 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-200 rounded-lg">
+                                Cancelar
+                            </button>
+                            <button
+                                onClick={() => handleResolver(conflictoSelect.id_evento, 'MANUAL')}
+                                className="px-4 py-2 text-sm font-bold text-white bg-green-600 hover:bg-green-700 rounded-lg flex items-center gap-2"
+                            >
+                                <CheckCircle size={16} /> Guardar Resolucion Manual
+                            </button>
+                        </div>
+                    </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
