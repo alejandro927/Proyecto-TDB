@@ -1,0 +1,14 @@
+# Llaves y credenciales: nunca al repositorio
+*.pem
+*.key
+*.ppk
+.env
+.env.*
+credenciales*
+*password*
+*clave*
+
+# Archivos de sistema y editores
+.DS_Store
+Thumbs.db
+.vscode/
