@@ -24,8 +24,10 @@ La IP pública, la llave SSH y las contraseñas **no** se guardan en el reposito
 | `01_usuarios.sql` | `SYSTEM` en `FREEPDB1` | Crea `RUTASUR` (dueño del esquema) y `REPLICADOR` (replicación) |
 | `02_tablas.sql` | `RUTASUR` | Crea `catalogo_pais`, `parametros_replicacion` y las 10 tablas del enunciado |
 | `03_datos_prueba.sql` | `RUTASUR` | Carga 195 países, 6 parámetros de replicación y los datos de prueba de las 10 tablas |
-| `04_database_link.sql` | `REPLICADOR` | *(pendiente)* ODBC, DG4ODBC y database link hacia MySQL |
+| `04_database_link.sql` | `REPLICADOR` | Documenta la configuración (ODBC, DG4ODBC, listener, tnsnames) y el database link `flotamax`; trae una prueba repetible de SELECT, INSERT, UPDATE y DELETE |
 | `05_bitacora.sql` | `RUTASUR` | Crea `bitacora_replicacion` y `eventos_aplicados` (misma estructura que en MySQL) |
+| `06_job_prueba_link.sql` | `REPLICADOR` | Procedimiento y job de DBMS_SCHEDULER que escribe en MySQL por el link (evidencia del avance) |
+| `demo/*.sql` | `REPLICADOR` | Scripts de la demo en vivo: `0_limpieza`, `1_insert`, `2_update`, `3_delete` sobre `centros_operacion` de MySQL |
 
 ```bash
 export NLS_LANG=AMERICAN_AMERICA.AL32UTF8   # para que las tildes se guarden bien
@@ -72,13 +74,67 @@ sudo dnf -y install https://dev.mysql.com/get/mysql84-community-release-el8-1.no
 sudo dnf -y install mysql-connector-odbc     # /usr/lib64/libmyodbc26w.so
 ```
 
+## Configuración de hora
+
+RutaSur guarda las fechas de negocio en hora local de Honduras (UTC-6, sin horario de verano).
+Hay tres relojes que configurar, y cada uno se ajusta por separado:
+
+| Reloj | De dónde lo toma | Valor |
+|---|---|---|
+| Sistema operativo | `/etc/localtime` | `America/Tegucigalpa` (CST, -06:00) |
+| `SYSDATE` / `SYSTIMESTAMP` | Zona del sistema operativo **cuando arrancó Oracle** | -06:00 |
+| `DBMS_SCHEDULER` (jobs) | Atributo `default_timezone` de cada PDB | `America/Tegucigalpa` |
+
+```bash
+# Como azureuser
+sudo timedatectl set-local-rtc 0                     # reloj de hardware en UTC
+sudo timedatectl set-timezone America/Tegucigalpa
+sudo reboot                                          # Oracle toma la zona nueva al arrancar
+```
+
+```sql
+-- Como sysdba: el atributo es por PDB y no necesita reinicio
+ALTER SESSION SET CONTAINER = FREEPDB1;
+EXEC DBMS_SCHEDULER.SET_SCHEDULER_ATTRIBUTE('default_timezone', 'America/Tegucigalpa')
+```
+
+Verificación:
+
+```sql
+SELECT SYSTIMESTAMP FROM dual;                       -- ... -06:00
+SELECT DBMS_SCHEDULER.STIME FROM dual;               -- ... AMERICA/TEGUCIGALPA
+SELECT value FROM dba_scheduler_global_attribute
+WHERE  attribute_name = 'DEFAULT_TIMEZONE';
+```
+
+`DBTIMEZONE` no se cambia: solo afecta columnas `TIMESTAMP WITH LOCAL TIME ZONE` y no se usan.
+`fecha_ultima_mod_utc` no depende de nada de esto, porque `SYS_EXTRACT_UTC(SYSTIMESTAMP)` ya convierte a UTC.
+
+## Arranque automático
+
+El servicio `oracle-free-26ai` (habilitado) levanta el listener y la instancia al encender la VM.
+FREEPDB1 se abre sola porque su estado está guardado (`ALTER PLUGGABLE DATABASE FREEPDB1 SAVE STATE`),
+y se registra en el listener por `LOCAL_LISTENER = LISTENER_FREE` (alias de `tnsnames.ora`).
+Comprobación: `lsnrctl status` debe mostrar el servicio `freepdb1` en `READY`.
+
 ## Notas de SQL*Plus
 
 - Una sentencia no puede tener líneas en blanco por dentro (o se usa `SET SQLBLANKLINES ON`).
 - No poner comentarios después del `;` en la misma línea: SQL*Plus une esa sentencia con la siguiente.
 
-## Pendiente
+## Database link hacia MySQL
 
-- `04_database_link.sql`: configuración de ODBC hacia MySQL en Aiven, DG4ODBC (`initMYSQL.ora`, `listener.ora`, `tnsnames.ora`) y database link como `REPLICADOR`.
+Cadena: Oracle → listener → DG4ODBC → unixODBC → MySQL Connector/ODBC → MySQL (TLS 1.3).
+
+| Archivo | Qué contiene |
+|---|---|
+| `/etc/odbc.ini` | DSN `FLOTAMAX`: host, puerto, base, driver ANSI, `SSLMODE=REQUIRED` |
+| `$ORACLE_HOME/hs/admin/initFLOTAMAX.ora` | DSN, librería unixODBC y juego de caracteres del gateway |
+| `$ORACLE_HOME/network/admin/listener.ora` | Servicio `FLOTAMAX` con `PROGRAM = dg4odbc` |
+| `$ORACLE_HOME/network/admin/tnsnames.ora` | Alias `FLOTAMAX` con `HS = OK` |
+
+El link `flotamax` es privado de `REPLICADOR` y entra a MySQL con `repl_mysql`. El detalle está en `04_database_link.sql`.
+
+## Pendiente
 - Permisos de `REPLICADOR` sobre las 10 tablas (para aplicar los cambios que llegan de MySQL).
-- Triggers que llenan la bitácora y jobs de replicación.
+- Triggers que llenan la bitácora y jobs de replicación (envío y recepción).

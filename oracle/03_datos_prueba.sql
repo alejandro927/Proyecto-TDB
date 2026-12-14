@@ -1,6 +1,6 @@
 -- Catálogo de países: MISMA lista que en MySQL (se compara por nombre exacto, con tildes).
 -- Un INSERT por fila: Oracle 19c/21c no acepta INSERT ... VALUES (...),(...).
--- Si usan SQL*Plus/SQLcl, guardar el archivo en UTF-8 y ejecutar con NLS_LANG=AMERICAN_AMERICA.AL32UTF8
+-- Si usamos SQL*Plus/SQLcl, guardar el archivo en UTF-8 y ejecutar con NLS_LANG=AMERICAN_AMERICA.AL32UTF8
 SET DEFINE OFF
 INSERT INTO catalogo_pais (codigo_iso, nombre_pais) VALUES ('AD', 'Andorra');
 INSERT INTO catalogo_pais (codigo_iso, nombre_pais) VALUES ('AE', 'Emiratos Árabes Unidos');
@@ -222,11 +222,11 @@ COMMIT;
 
 -- =====================================================================
 -- Datos de prueba de RutaSur (Oracle)
--- * Sin ID: los asigna el IDENTITY (salen impares).
+-- * Sin ID: los asigna el identity (salen impares).
 -- * Las FK se buscan con SELECT por placa, documento o nombre.
--- * Montos en LEMPIRAS (HNL) y fechas en HORA LOCAL de Honduras (UTC-6).
--- * Clientes, placas, VIN y modelos son DISTINTOS a los de FlotaMax (MySQL)
---   para no provocar duplicidad lógica ni choques de UNIQUE al replicar.
+-- * Montos en LEMPIRAS (HNL) y fechas en hora local de Honduras (UTC-6).
+-- * Clientes, placas, VIN y modelos son distintos a los de FlotaMax
+--   para no provocar duplicidad lógica ni choques de unique al replicar.
 -- =====================================================================
 
 -- 1. SUCURSALES
@@ -510,7 +510,7 @@ VALUES ((SELECT id_vehiculo FROM vehiculo WHERE placa = 'PDD4408'),
 COMMIT;
 
 /*
--- VERIFICACIÓN (correr después de cargar)
+-- VERIFICACIÓN 
 
 -- a) filas por tabla
 SELECT 'sucursal' tabla, COUNT(*) filas FROM sucursal UNION ALL
