@@ -26,7 +26,7 @@ La IP pública, la llave SSH y las contraseñas **no** se guardan en el reposito
 | `03_datos_prueba.sql` | `RUTASUR` | Carga 195 países, 6 parámetros de replicación y los datos de prueba de las 10 tablas |
 | `04_database_link.sql` | `REPLICADOR` | Documenta la configuración (ODBC, DG4ODBC, listener, tnsnames) y el database link `flotamax`; trae una prueba repetible de SELECT, INSERT, UPDATE y DELETE |
 | `05_bitacora.sql` | `RUTASUR` | Crea `bitacora_replicacion` y `eventos_aplicados` (misma estructura que en MySQL) |
-| `06_job_prueba_link.sql` | `REPLICADOR` | Procedimiento y job de DBMS_SCHEDULER que escribe en MySQL por el link (evidencia del avance) |
+| `demo/06_job_prueba_link.sql` | `REPLICADOR` | Procedimiento y job de DBMS_SCHEDULER que escribe en MySQL por el link (evidencia del avance) |
 | `demo/*.sql` | `REPLICADOR` | Scripts de la demo en vivo: `0_limpieza`, `1_insert`, `2_update`, `3_delete` sobre `centros_operacion` de MySQL |
 | `07_permisos_replicador.sql` | `RUTASUR` | `SELECT, INSERT, UPDATE` de `REPLICADOR` sobre las 10 tablas (sin `DELETE`) y `SELECT` sobre `parametros_replicacion` |
 | 08 (`PKG_TRANSFORMACION`) | `RUTASUR` | Package de transformación de Tiffany. **No está en esta carpeta**: viene de su rama `tiffanny` (`Paquete_transformacion/`). Se instala y se le da `EXECUTE` a `REPLICADOR` (paso 2 de la guía) |
