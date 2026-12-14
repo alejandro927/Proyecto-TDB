@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { RefreshCw, CheckCircle, XCircle, Clock, Download } from 'lucide-react';
 import { fetchHistorialReconciliacion, iniciarReconciliacion } from './services/api';
+import { tienePermiso } from './utils/permisos';
 
 //Datos simulados
 const historialRespaldo = [
@@ -16,7 +17,8 @@ const historialRespaldo = [
     }
 ];
 
-export default function Reconciliacion() {
+export default function Reconciliacion({ rol }) {
+    const puedeReconciliar = tienePermiso(rol, 'ejecutarReconciliacion');
     const [historial, setHistorial] = useState([]);
     const [ejecutando, setEjecutando] = useState(false);
     const [ultimaReconciliacion, setUltimaReconciliacion] = useState(null);
@@ -51,6 +53,7 @@ export default function Reconciliacion() {
 
 
     const handleReconciliar = async () => {
+        if (!puedeReconciliar) return;
         setEjecutando(true);
         try {
             await iniciarReconciliacion();
@@ -102,14 +105,20 @@ export default function Reconciliacion() {
                     <p className="text-gray-500 mb-6 max-w-md">
                         Lee las tablas de ambos motores, compara los registros y resuelve las discrepancias menores de forma automatica.
                     </p>
-                    <button
-                        onClick={handleReconciliar}
-                        disabled={ejecutando}
-                        className={`px-8 py-3 rounded-lg font-bold text-white text-lg shadow-lg transition-all ${ejecutando ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700 hover:scale-105'
-                            }`}
-                    >
-                        {ejecutando ? 'Reconciliando...' : 'Iniciar Reconciliacion'}
-                    </button>
+                    {puedeReconciliar ? (
+                        <button
+                            onClick={handleReconciliar}
+                            disabled={ejecutando}
+                            className={`px-8 py-3 rounded-lg font-bold text-white text-lg shadow-lg transition-all ${ejecutando ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700 hover:scale-105'
+                                }`}
+                        >
+                            {ejecutando ? 'Reconciliando...' : 'Iniciar Reconciliacion'}
+                        </button>
+                    ) : (
+                        <div className="bg-gray-100 text-gray-500 p-4 rounded-lg text-sm italic">
+                            El rol auditor no tiene permiso para ejecutar reconciliaciones.
+                        </div>
+                    )}
                     {ejecutando && <p className="text-sm text-blue-600 mt-4 animate-pulse"> Comparando registros...</p>}
                 </div>
                 {/*Ultima reconciliacion*/}

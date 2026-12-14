@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Server, Activity, AlertTriangle, Clock, CheckCircle,
-  Database, ArrowRightLeft, RefreshCw, Download, Play, Filter, X
+  Database, ArrowRightLeft, Download, Play, Filter, X
 } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -9,6 +9,7 @@ import {
 } from 'recharts';
 import { fetchIndicadores, fetchEventos, enviarComando } from './services/api';
 import { exportarCSV, exportarJSON } from './utils/exportCsv';
+import { tienePermiso } from './utils/permisos';
 
 // Datos de gráficas (provisionales)
 const dataEventosTiempo = [
@@ -25,7 +26,9 @@ const dataPendientes = [
 ];
 
 export default function Dashboard({ rol }) {
-  const esAuditor = rol === 'auditor';
+  const puedeReprocesar = tienePermiso(rol, 'reprocesarDLQ');
+  const puedeResolver = tienePermiso(rol, 'resolverConflicto');
+  const puedeExportar = tienePermiso(rol, 'exportarLogs');
 
   const [indicadores, setIndicadores] = useState(null);
   const [eventos, setEventos] = useState([]);
@@ -58,7 +61,7 @@ export default function Dashboard({ rol }) {
   }, []);
 
   const handleAccion = async (accion, idEvento) => {
-    if (esAuditor) return;
+    if (!puedeReprocesar && puedeResolver) return;
     try {
       const res = await enviarComando(accion, idEvento);
       if (res.success) {
@@ -186,12 +189,16 @@ export default function Dashboard({ rol }) {
             <button onClick={() => setMostrarFiltros(!mostrarFiltros)} className={`flex items-center gap-2 text-sm px-3 py-1 rounded-md border transition ${mostrarFiltros ? 'bg-blue-50 border-blue-300 text-blues-700' : 'text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
               <Filter size={16} /> Filtros
             </button>
+            {puedeExportar && (
+              <>
             <button onClick={() => handleExportar('CSV')} className="flex items-center gap-2 text-sm text-gray-600 hover:text-green-700 border border-gray-300 px-3 py-1 rounded-md hover:bg-green-50 transition">
               <Download size={16} /> Exportar CSV
             </button>
             <button onClick={() => handleExportar('JSON')} className="flex items-center gap-2 text-sm text-gray-600 hover:text-green-700 border border-gray-300 px-3 py-1 rounded-md hover:bg-green-50 transition">
               <Download size={16} /> Exportar JSON
             </button>
+            </>
+            )}
           </div>
         </div>
         {/* Panel de filtros */}
@@ -249,13 +256,13 @@ export default function Dashboard({ rol }) {
               <th className="py-2 px-4">Operación</th>
               <th className="py-2 px-4">Estado</th>
               <th className="py-2 px-4">Fecha UTC</th>
-              {!esAuditor && <th className="py-2 px-4 text-center">Acciones</th>}
+              {(puedeReprocesar || puedeResolver) && <th className="py-2 px-4 text-center">Acciones</th>}
             </tr>
           </thead>
           <tbody>
             {eventosFiltrados.length === 0 ? (
               <tr>
-                <td colSpan={esAuditor ? 6 : 7} className="text-center py-8 text-gray-500 italic">
+                <td colSpan={(tienePermiso(rol, 'reprocesarDLQ') || tienePermiso(rol, 'resolverConflicto')) ? 7 : 6} className="text-center py-8 text-gray-500 italic">
                   No se encontraron eventos con los filtros seleccionados
                 </td>
               </tr>
@@ -285,14 +292,14 @@ export default function Dashboard({ rol }) {
                   </td>
                   <td className="py-2 px-4">{fecha ? new Date(fecha).toLocaleString() : 'N/A'}</td>
 
-                  {!esAuditor && (
+                  {(puedeReprocesar || puedeResolver) && (
                     <td className="py-2 text-center">
-                      {estado === 'DLQ' && (
+                      {puedeReprocesar && estado === 'DLQ' && (
                         <button onClick={() => handleAccion('REPROCESAR_DLQ', id)} className="flex items-center gap-1 mx-auto text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded hover:bg-blue-200">
                           <Play size={12} /> Reprocesar DLQ
                         </button>
                       )}
-                      {estado === 'CONFLICTO' && (
+                      {puedeResolver && estado === 'CONFLICTO' && (
                         <div className="flex justify-center gap-1">
                           <button onClick={() => handleAccion('RESOLVER_CONFLICTO_ORACLE', id)} className="text-xs bg-yellow-100 text-yellow-700 px-2 py-1 rounded hover:bg-yellow-200">
                             Gana Oracle

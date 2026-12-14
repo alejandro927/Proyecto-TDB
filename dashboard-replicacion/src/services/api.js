@@ -88,3 +88,10 @@ export const iniciarReconciliacion = async () => {
         method: 'POST'
     });
 };
+
+export const login = async (username, password) => {
+    return await peticionFetch('/login', {
+        method: 'POST',
+        body: JSON.stringify({ username, password })
+    });
+};

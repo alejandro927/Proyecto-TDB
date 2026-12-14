@@ -93,7 +93,7 @@ const getEventos = async (req, res) => {
 
 //Comando de resolucion (Conflicto o DLQ)
 const enviarComando = async (req, res) => {
-    const { accion, id_evento } = req.body;
+    const { accion, id_evento, parametros } = req.body;
     let conexMysql = null;
     try {
         conexMysql = await getMySQLConnection();

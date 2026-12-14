@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { AlertOctagon, Play, Eye, X, RefreshCw } from 'lucide-react';
 import { fetchDLQ, reprocesarDLQ } from './services/api';
+import { tienePermiso } from './utils/permisos';
 
 // Datos simulados
 const dlqRespaldo = [
@@ -16,7 +17,8 @@ const dlqRespaldo = [
     }
 ];
 
-export default function DLQ() {
+export default function DLQ({rol}) {
+    const puedeReprocesar = tienePermiso(rol, 'reprocesarDLQ');
     const [dlq, setDlq] = useState([]);
     const [eventoSelect, setEventoSelect] = useState(null);
     const [procesando, setProcesando] = useState(false);
@@ -46,6 +48,7 @@ export default function DLQ() {
 
     // Reprocesar un evento
     const handleReprocesar = async (id_evento) => {
+        if(!puedeReprocesar) return;
         setProcesando(true);
         try {
             await reprocesarDLQ(id_evento);
@@ -140,6 +143,7 @@ export default function DLQ() {
                                             >
                                                 <Eye size={14} /> Ver
                                             </button>
+                                            {puedeReprocesar && (
                                             <button
                                                 onClick={() => handleReprocesar(ev.id_evento)}
                                                 disabled={procesando}
@@ -148,6 +152,7 @@ export default function DLQ() {
                                             >
                                                 <Play size={14} /> Reprocesar
                                             </button>
+                                            )}
                                         </div>
                                     </td>
                                 </tr>
@@ -200,6 +205,7 @@ export default function DLQ() {
                             <button onClick={() => setEventoSelect(null)} className="px-4 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-200 rounded-lg">
                                 Cerrar
                             </button>
+                            {puedeReprocesar && (
                             <button 
                                 onClick={() => handleReprocesar(eventoSelect.id_evento)}
                                 disabled={procesando}
@@ -207,6 +213,7 @@ export default function DLQ() {
                             >
                                 <Play size={16} /> {procesando ? 'Procesando...' : 'Reprocesar este evento'}
                             </button>
+                            )}
                         </div>
                     </div>
                 </div>

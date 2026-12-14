@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AlertTriangle, CheckCircle, ArrowLeftRight, XCircle, RefreshCw } from 'lucide-react';
 import { maskJSONData } from './utils/masking';
 import { fetchConflictos, resolverConflicto } from './services/api';
+import { tienePermiso } from './utils/permisos';
 
 //Datos simulados
 const conflictosRespaldo = [
@@ -14,7 +15,8 @@ const conflictosRespaldo = [
     }
 ];
 
-export default function Conflictos() {
+export default function Conflictos({ rol }) {
+    const puedeResolver = tienePermiso(rol, 'resolverConflicto');
     const [conflictoSelect, setConflictoSelect] = useState(null);
     const [conflictos, setConflictos] = useState([]);
     const [modoEdit, setModoEdit] = useState(false);
@@ -46,6 +48,7 @@ export default function Conflictos() {
 
     //Funcion para iniciar la resolucion
     const handleResolver = async (idEvent, ganador, datosManuales = null) => {
+        if (!puedeResolver) return;
         try {
             await resolverConflicto(idEvent, ganador, datosManuales);
             alert(`Conflicto ${idEvent} resuelto, Ganador: ${ganador}`);
@@ -148,14 +151,22 @@ export default function Conflictos() {
                                     {JSON.stringify(maskJSONData(conflictoSelect.datos_oracle), null, 2)}
                                 </pre>
                             </div>
-                            <div className="p-3 border-t border-indigo-200 bg-white">
-                                <button
-                                    onClick={() => handleResolver(conflictoSelect.id_evento, 'ORACLE')}
-                                    className="w-full bg-indigo-600 text-white py-2 rounded-lg font-bold hover:bg-indigo-700 flex justify-center items-center gap-2"
-                                >
-                                    <CheckCircle size={18} /> Elegir Version Oracle
-                                </button>
-                            </div>
+                            {puedeResolver ? (
+                                <>
+                                    <div className="p-3 border-t border-indigo-200 bg-white">
+                                        <button
+                                            onClick={() => handleResolver(conflictoSelect.id_evento, 'ORACLE')}
+                                            className="w-full bg-indigo-600 text-white py-2 rounded-lg font-bold hover:bg-indigo-700 flex justify-center items-center gap-2"
+                                        >
+                                            <CheckCircle size={18} /> Elegir Version Oracle
+                                        </button>
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="p-3 border-t border-indigo-200 bg-gray-100 text-center text-xs text-gray-500 italic">
+                                    Solo lectura (rol auditor)
+                                </div>
+                            )}
                         </div>
                         {/*Columna Derecha MySQL */}
                         <div className="border-2 border-orange-200 rounded-xl overflow-hidden">
@@ -167,53 +178,69 @@ export default function Conflictos() {
                                     {JSON.stringify(maskJSONData(conflictoSelect.datos_mysql), null, 2)}
                                 </pre>
                             </div>
-                            <div className="p-3 border-t border-orange-200 bg-white">
-                                <button
-                                    onClick={() => handleResolver(conflictoSelect.id_evento, 'MYSQL')}
-                                    className="w-full bg-orange-500 text-white py-2 rounded-lg font-bold hover:bg-orange-600 flex justify-center items-center gap-2"
-                                >
-                                    <CheckCircle size={18} /> Elegir version MySQL
-                                </button>
-                            </div>
+                            {puedeResolver ? (
+                                <>
+                                    <div className="p-3 border-t border-orange-200 bg-white">
+                                        <button
+                                            onClick={() => handleResolver(conflictoSelect.id_evento, 'MYSQL')}
+                                            className="w-full bg-orange-500 text-white py-2 rounded-lg font-bold hover:bg-orange-600 flex justify-center items-center gap-2"
+                                        >
+                                            <CheckCircle size={18} /> Elegir version MySQL
+                                        </button>
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="p-3 border-t border-indigo-200 bg-gray-100 text-center text-xs text-gray-500 italic">
+                                    Solo lectura (rol auditor)
+                                </div>
+                            )}
                         </div>
                     </div>
                     {/*Edicion manual */}
-                    <div className="mt-6 text-center">
-                        <button
-                            onClick={() => handleEditarManual(conflictoSelect.datos_mysql)}
-                            className="text-sm text-gray-600 border border-gray-300 px-4 py-2 rounded-lg hover:bg-gray-50 transition"
-                        >
-                            Editar resultado manualmente
-                        </button>
-                    </div>
+                    {puedeResolver ? (
+                        <>
+                            <div className="mt-6 text-center">
+                                <button
+                                    onClick={() => handleEditarManual(conflictoSelect.datos_mysql)}
+                                    className="text-sm text-gray-600 border border-gray-300 px-4 py-2 rounded-lg hover:bg-gray-50 transition"
+                                >
+                                    Editar resultado manualmente
+                                </button>
+                            </div>
+                        </>
+                    ) : (
+                        <div className="p-3 border-t border-indigo-200 bg-gray-100 text-center text-xs text-gray-500 italic">
+                            Solo lectura (rol auditor)
+                        </div>
+                    )}
                     {/*Modal de edicion manual */}
                     {modoEdit && (
-                    <div className="mt-6 bg-gray-50 p-6 rounded-xl border border-gray-300">
-                        <h3 className="font-bold text-gray-800 mb-4">Editar el resultado final</h3>
-                        <p className="text-sm text-gray-500 mb-4">
-                            Escribe el JSON que cosidere correcto. Los datos enmascarados no se modifican en la base hasta que se guarden.
-                        </p>
-                        <textarea
-                            className="w-full h-64 p-3 font-mono text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" value={JSON.stringify(datosEdit, null, 2)} onChange={(e) => {
-                                try {
-                                    setDatosEdit(JSON.parse(e.target.value));
-                                } catch (error) {
-                                    {/*Errores de tipeo ignorados momentaneamente*/ }
-                                }
-                            }}
-                        />
-                        <div className="flex justify-end gap-3 mt-4">
-                            <button onClick={() => setModoEdit(false)} className="px-4 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-200 rounded-lg">
-                                Cancelar
-                            </button>
-                            <button
-                                onClick={() => handleResolver(conflictoSelect.id_evento, 'MANUAL')}
-                                className="px-4 py-2 text-sm font-bold text-white bg-green-600 hover:bg-green-700 rounded-lg flex items-center gap-2"
-                            >
-                                <CheckCircle size={16} /> Guardar Resolucion Manual
-                            </button>
+                        <div className="mt-6 bg-gray-50 p-6 rounded-xl border border-gray-300">
+                            <h3 className="font-bold text-gray-800 mb-4">Editar el resultado final</h3>
+                            <p className="text-sm text-gray-500 mb-4">
+                                Escribe el JSON que cosidere correcto. Los datos enmascarados no se modifican en la base hasta que se guarden.
+                            </p>
+                            <textarea
+                                className="w-full h-64 p-3 font-mono text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" value={JSON.stringify(datosEdit, null, 2)} onChange={(e) => {
+                                    try {
+                                        setDatosEdit(JSON.parse(e.target.value));
+                                    } catch (error) {
+                                        {/*Errores de tipeo ignorados momentaneamente*/ }
+                                    }
+                                }}
+                            />
+                            <div className="flex justify-end gap-3 mt-4">
+                                <button onClick={() => setModoEdit(false)} className="px-4 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-200 rounded-lg">
+                                    Cancelar
+                                </button>
+                                <button
+                                    onClick={() => handleResolver(conflictoSelect.id_evento, 'MANUAL')}
+                                    className="px-4 py-2 text-sm font-bold text-white bg-green-600 hover:bg-green-700 rounded-lg flex items-center gap-2"
+                                >
+                                    <CheckCircle size={16} /> Guardar Resolucion Manual
+                                </button>
+                            </div>
                         </div>
-                    </div>
                     )}
                 </div>
             )}

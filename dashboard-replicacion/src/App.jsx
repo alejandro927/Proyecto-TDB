@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Login from './Login';
 import Layout from './Layout';
@@ -8,7 +8,17 @@ import DLQ from './DLQ';
 import Reconciliacion from './Reconciliacion';
 
 export default function App() {
-  const [rol, setRol] = useState(null);//null, operador, auditor
+  const [rol, setRol] = useState(() => {
+    return localStorage.getItem('usuario_rol') || null;
+  });
+  
+  //Cerrar sesion
+  const handleLogout = () => {
+    localStorage.removeItem('usuario_rol');
+    localStorage.removeItem('usuario_nombre');
+    localStorage.removeItem('usuario_id');
+    setRol(null);
+  };
 
   return (
     <BrowserRouter>
