@@ -12,6 +12,9 @@ export default function App() {
     return localStorage.getItem('usuario_rol') || null;
   });
   
+  const handleLogin = (nuevoRol) => {
+    setRol(nuevoRol);
+  };
   //Cerrar sesion
   const handleLogout = () => {
     localStorage.removeItem('usuario_rol');
@@ -24,9 +27,9 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         {/*Ruta publica*/}
-        <Route path="/" element={!rol ? <Login onLogin={setRol} /> : <Navigate to="/dashboard" />} />
+        <Route path="/" element={!rol ? <Login onLogin={handleLogin} /> : <Navigate to="/dashboard" />} />
         {/*Rutas privadas*/}
-        <Route element={rol ? <Layout rol={rol} setRol={setRol} /> : <Navigate to="/" />}>
+        <Route element={rol ? <Layout rol={rol} onLogout={handleLogout} /> : <Navigate to="/" />}>
           <Route path="/dashboard" element={<Dashboard rol={rol} />} />
           <Route path="/conflictos" element={<Conflictos rol={rol} />} />
           <Route path="/dlq" element={<DLQ rol={rol} />} />

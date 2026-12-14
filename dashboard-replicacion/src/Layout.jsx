@@ -1,13 +1,11 @@
 import React from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet } from 'react-router-dom';
 import { LayoutDashboard, AlertTriangle, Database, RefreshCw, LogOut } from 'lucide-react';
 
-export default function Layout({ rol, setRol}) {
-    const navigate = useNavigate();
+export default function Layout({ rol, onLogout}) {
 
     const handleLogout = () => {
-        setRol(null); //Borra el rol
-        navigate('/');//Redirige al login
+        onLogout();
     };
 
 

@@ -39,7 +39,7 @@ const login = async (req, res) => {
             return res.json({
                 success: true,
                 usuario: {
-                    id: 1,
+                    id: 2,
                     username: username,
                     rol: 'auditor',
                     nombre: 'AUDITOR DEL SISTEMA'
