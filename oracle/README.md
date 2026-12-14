@@ -28,6 +28,14 @@ La IP pública, la llave SSH y las contraseñas **no** se guardan en el reposito
 | `05_bitacora.sql` | `RUTASUR` | Crea `bitacora_replicacion` y `eventos_aplicados` (misma estructura que en MySQL) |
 | `06_job_prueba_link.sql` | `REPLICADOR` | Procedimiento y job de DBMS_SCHEDULER que escribe en MySQL por el link (evidencia del avance) |
 | `demo/*.sql` | `REPLICADOR` | Scripts de la demo en vivo: `0_limpieza`, `1_insert`, `2_update`, `3_delete` sobre `centros_operacion` de MySQL |
+| `07_permisos_replicador.sql` | `RUTASUR` | `SELECT, INSERT, UPDATE` de `REPLICADOR` sobre las 10 tablas (sin `DELETE`) y `SELECT` sobre `parametros_replicacion` |
+| 08 (`PKG_TRANSFORMACION`) | `RUTASUR` | Package de transformación de Tiffany. **No está en esta carpeta**: viene de su rama `tiffanny` (`Paquete_transformacion/`). Se instala y se le da `EXECUTE` a `REPLICADOR` (paso 2 de la guía) |
+| `09_triggers_bitacora.sql` | `RUTASUR` | `PKG_BITACORA` y 20 triggers (2 por tabla): versión, bitácora y anti-eco |
+| `10_control_replicacion.sql` | `RUTASUR` | `mapeo_replicacion`, `log_replicacion`, `prc_purgar_bitacora` y `JOB_PURGA` |
+| `11_pkg_replicacion.sql` | `REPLICADOR` | `PKG_REPLICACION`: el motor de envío y recepción |
+| `12_jobs_replicacion.sql` | `REPLICADOR` | 4 jobs de envío y recepción cada 30 s (se crean apagados) |
+
+Los pasos 07 a 12, con sus pruebas, están en `GUIA_REPLICACION.md`.
 
 ```bash
 export NLS_LANG=AMERICAN_AMERICA.AL32UTF8   # para que las tildes se guarden bien
@@ -136,5 +144,5 @@ Cadena: Oracle → listener → DG4ODBC → unixODBC → MySQL Connector/ODBC �
 El link `flotamax` es privado de `REPLICADOR` y entra a MySQL con `repl_mysql`. El detalle está en `04_database_link.sql`.
 
 ## Pendiente
-- Permisos de `REPLICADOR` sobre las 10 tablas (para aplicar los cambios que llegan de MySQL).
-- Triggers que llenan la bitácora y jobs de replicación (envío y recepción).
+- Prueba de recepción (MySQL → Oracle) y de conflictos, coordinadas con FlotaMax.
+- Encender los 4 jobs de replicación (están creados y apagados).
