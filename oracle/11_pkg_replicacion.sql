@@ -11,8 +11,9 @@
 --   - Transformaciones con el package de transformación (rutasur.pkg_transformacion)
 --     y la tasa/offset leídos de parametros_replicacion.
 --   - Idempotencia con eventos_aplicados (no aplica dos veces un evento).
---   - Orden por transacción: si un evento falla, los siguientes de la
---     misma transacción esperan.
+--   - Orden por transacción y por registro: si un evento falla o espera,
+--     esperan los siguientes de su transacción y los posteriores del mismo
+--     registro (tabla + id_registro), sin sumar intentos. La DLQ no bloquea.
 --   - Conflictos: DUPLICIDAD, CONCURRENTE (versión distinta), ELIMINACION
 --     (UPDATE sobre tombstone). Quedan en CONFLICTO y se registran en log.
 --   - Fallos: reintento con espera 5, 15, 45, 135 s; al quinto intento -> DLQ.
@@ -57,7 +58,7 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
     tabla            VARCHAR2(30),
     id_registro      VARCHAR2(30),
     operacion        VARCHAR2(10),
-    columnas         VARCHAR2(4000),     -- el gateway la reporta como VARCHAR2(2000)
+    columnas         VARCHAR2(4000),     -- en MySQL puede llegar como LONG
     antes            VARCHAR2(32767),    -- en MySQL llega como LONG
     despues          VARCHAR2(32767),
     version_anterior NUMBER,
@@ -777,6 +778,27 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
           COMMIT;
           CONTINUE;
         END IF;
+        -- orden por registro: si un evento anterior del mismo registro (de otra
+        -- transacción) sigue sin aplicarse, este espera sin sumar intento.
+        -- Uno en DLQ no bloquea.
+        SELECT COUNT(*) INTO v_n
+          FROM rutasur.bitacora_replicacion
+         WHERE nodo_origen        = 'ORACLE'
+           AND tabla_afectada     = v_ev.tabla
+           AND id_registro        = v_ev.id_registro
+           AND id_transaccion    <> v_ev.id_transaccion
+           AND orden_evento       < v_bits(k).orden_evento
+           AND estado_replicacion IN ('PENDIENTE', 'ERROR', 'EN_PROCESO');
+        IF v_n > 0 THEN
+          v_prox := ahora + NUMTODSINTERVAL(espera_seg(1), 'SECOND');
+          UPDATE rutasur.bitacora_replicacion
+             SET estado_replicacion = 'ERROR', proximo_intento = v_prox,
+                 mensaje_error = 'Espera a un evento anterior del mismo registro'
+           WHERE id_evento = v_ev.id_evento;
+          COMMIT;
+          v_falla := TRUE;   -- lo que sigue de esta transacción también espera
+          CONTINUE;
+        END IF;
         BEGIN
           EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM "eventos_aplicados"@' || c_link || ' WHERE "id_evento" = :1'
              INTO v_n USING v_ev.id_evento;
@@ -842,24 +864,26 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
     COMMIT;
   END marcar_remoto;
 
-  -- El gateway entrega los JSON de MySQL como LONG, y con LONG no acepta
-  -- ORDER BY (ORA-02070): el lote se lee sin JSON y el JSON de cada evento, aquí.
+  -- El gateway entrega columnas_modificadas y los JSON de MySQL como LONG, y con
+  -- LONG no acepta ORDER BY (ORA-02070): el lote se lee sin ellas y se leen aquí.
   PROCEDURE leer_json_remoto(p_ev IN OUT NOCOPY t_evento) IS
     cur   SYS_REFCURSOR;
+    v_col VARCHAR2(32767);
     v_ant VARCHAR2(32767);
     v_nue VARCHAR2(32767);
   BEGIN
-    OPEN cur FOR 'SELECT "datos_anteriores_json", "datos_nuevos_json"'
+    OPEN cur FOR 'SELECT "columnas_modificadas", "datos_anteriores_json", "datos_nuevos_json"'
       || ' FROM "bitacora_replicacion"@' || c_link || ' WHERE "id_evento" = :1'
       USING p_ev.id_evento;
-    FETCH cur INTO v_ant, v_nue;
+    FETCH cur INTO v_col, v_ant, v_nue;
     IF cur%NOTFOUND THEN
       RAISE_APPLICATION_ERROR(-20105, 'Evento no encontrado en MySQL: ' || p_ev.id_evento);
     END IF;
     CLOSE cur;
     COMMIT;   -- cierra la lectura remota
-    p_ev.antes   := v_ant;
-    p_ev.despues := v_nue;
+    p_ev.columnas := TRIM(v_col);
+    p_ev.antes    := v_ant;
+    p_ev.despues  := v_nue;
   EXCEPTION
     WHEN OTHERS THEN
       IF cur%ISOPEN THEN CLOSE cur; END IF;
@@ -869,12 +893,15 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
   PROCEDURE procesar_recepcion(p_job IN VARCHAR2 DEFAULT 'MANUAL', p_lote IN PLS_INTEGER DEFAULT 50) IS
     cur      SYS_REFCURSOR;
     r        t_evento;
-    -- columnas CHAR del gateway (pueden venir rellenas con espacios): se leen anchas y con TRIM
-    v_id     VARCHAR2(100);
-    v_tx     VARCHAR2(100);
-    v_op     VARCHAR2(30);
-    v_hash   VARCHAR2(200);
-    v_est    VARCHAR2(40);
+    -- el gateway cambia los largos y rellena los CHAR con espacios:
+    -- se lee en variables anchas y se pasa al registro con TRIM
+    v_id     VARCHAR2(4000);
+    v_tx     VARCHAR2(4000);
+    v_tab    VARCHAR2(4000);
+    v_reg    VARCHAR2(4000);
+    v_op     VARCHAR2(4000);
+    v_hash   VARCHAR2(4000);
+    v_est    VARCHAR2(4000);
     v_evs    t_eventos;
     v_bloq   VARCHAR2(32767) := ',';    -- transacciones que no se tocan en esta corrida
     v_ini    TIMESTAMP := SYSTIMESTAMP;
@@ -887,6 +914,29 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
     v_conf   PLS_INTEGER := 0;
     v_err    PLS_INTEGER := 0;
     v_cand   DATE;
+
+    -- v_bloq guarda transacciones y registros ('R:tabla|id') que esperan:
+    -- un evento que falla o espera bloquea lo que sigue de ambos
+    FUNCTION clave_reg(p IN t_evento) RETURN VARCHAR2 IS
+    BEGIN
+      RETURN 'R:' || p.tabla || '|' || p.id_registro;
+    END clave_reg;
+
+    FUNCTION bloqueado(p IN t_evento) RETURN BOOLEAN IS
+    BEGIN
+      RETURN INSTR(v_bloq, ',' || p.id_transaccion || ',') > 0
+          OR INSTR(v_bloq, ',' || clave_reg(p) || ',') > 0;
+    END bloqueado;
+
+    PROCEDURE bloquear(p IN t_evento) IS
+    BEGIN
+      IF INSTR(v_bloq, ',' || p.id_transaccion || ',') = 0 THEN
+        v_bloq := v_bloq || p.id_transaccion || ',';
+      END IF;
+      IF INSTR(v_bloq, ',' || clave_reg(p) || ',') = 0 THEN
+        v_bloq := v_bloq || clave_reg(p) || ',';
+      END IF;
+    END bloquear;
   BEGIN
     g_dir := c_recepcion;
     g_job := p_job;
@@ -894,24 +944,27 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
 
     OPEN cur FOR
       'SELECT "id_evento", "id_transaccion", "secuencia", "tabla_afectada", "id_registro",'
-      || ' "tipo_operacion", "columnas_modificadas",'
+      || ' "tipo_operacion",'
       || ' "version_anterior", "version_nueva", "intentos_replicacion", "hash_registro",'
       || ' "estado_replicacion", "proximo_intento"'
       || ' FROM "bitacora_replicacion"@' || c_link
       || ' WHERE "estado_replicacion" IN (''PENDIENTE'', ''ERROR'', ''EN_PROCESO'')'
       || ' ORDER BY "orden_evento"';
     LOOP
-      FETCH cur INTO v_id, v_tx, r.secuencia, r.tabla, r.id_registro,
-                     v_op, r.columnas,
+      FETCH cur INTO v_id, v_tx, r.secuencia, v_tab, v_reg,
+                     v_op,
                      r.version_anterior, r.version_nueva, r.intentos, v_hash,
                      v_est, r.proximo;
       EXIT WHEN cur%NOTFOUND OR v_evs.COUNT >= p_lote * 3;
       r.id_evento      := TRIM(v_id);
       r.id_transaccion := TRIM(v_tx);
+      r.tabla          := TRIM(v_tab);
+      r.id_registro    := TRIM(v_reg);
       r.operacion      := TRIM(v_op);
       r.hash           := TRIM(v_hash);
       r.estado         := TRIM(v_est);
-      r.antes          := NULL;   -- el JSON se lee al procesar (leer_json_remoto)
+      r.columnas       := NULL;   -- columnas y JSON se leen al procesar (leer_json_remoto)
+      r.antes          := NULL;
       r.despues        := NULL;
       v_evs(v_evs.COUNT + 1) := r;
     END LOOP;
@@ -921,13 +974,15 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
     FOR i IN 1 .. v_evs.COUNT LOOP
       EXIT WHEN v_ok + v_conf + v_err >= p_lote;
       r := v_evs(i);
-      IF INSTR(v_bloq, ',' || r.id_transaccion || ',') > 0 THEN
+      -- su transacción o su registro ya esperan: este también, y lo que le sigue
+      IF bloqueado(r) THEN
+        bloquear(r);
         CONTINUE;
       END IF;
-      -- en espera (ERROR) o tomado por otro job: bloquea el resto de su transacción
+      -- en espera (ERROR) o tomado por otro job: bloquea su transacción y su registro
       v_cand := ahora_d;
       IF r.estado <> 'PENDIENTE' AND NVL(r.proximo, v_cand - 1) > v_cand THEN
-        v_bloq := v_bloq || r.id_transaccion || ',';
+        bloquear(r);
         CONTINUE;
       END IF;
 
@@ -940,7 +995,7 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
       v_n := SQL%ROWCOUNT;
       COMMIT;
       IF v_n = 0 THEN
-        v_bloq := v_bloq || r.id_transaccion || ',';
+        bloquear(r);
         CONTINUE;
       END IF;
 
@@ -973,13 +1028,15 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
             escribir_log('ERROR', 'DLQ', r.tabla, r.id_evento, r.id_registro,
                 p_mensaje => 'A la DLQ tras ' || v_n || ' intentos: ' || v_msg);
             marcar_remoto(r.id_evento, 'DLQ', v_n, NULL, v_msg);
+            -- la DLQ no bloquea el registro; su transacción sigue en la próxima corrida
+            v_bloq := v_bloq || r.id_transaccion || ',';
           ELSE
             escribir_log('ADVERTENCIA', 'REINTENTO', r.tabla, r.id_evento, r.id_registro,
                 p_mensaje => 'Intento ' || v_n || ' falló, se reintenta en ' || espera_seg(v_n) || ' s: ' || v_msg);
             marcar_remoto(r.id_evento, 'ERROR', v_n, ahora_d + espera_seg(v_n) / 86400, v_msg);
+            bloquear(r);
           END IF;
           v_err  := v_err + 1;
-          v_bloq := v_bloq || r.id_transaccion || ',';
       END;
     END LOOP;
 
