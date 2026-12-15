@@ -1,6 +1,6 @@
 SET NAMES utf8mb4;
 USE flotamax;
-
+ 
 -- borro las tablas si ya existen para poder correr el script otra vez
 -- (primero las hijas y al final las padres por las FK)
 SET FOREIGN_KEY_CHECKS = 0;
@@ -17,7 +17,7 @@ DROP TABLE IF EXISTS clientes_flota;
 DROP TABLE IF EXISTS parametros_replicacion;
 DROP TABLE IF EXISTS catalogo_pais;
 SET FOREIGN_KEY_CHECKS = 1;
-
+ 
   -- A. CATÁLOGOS
 -- A.1 catalogo_pais
 -- catalogo de paises, se carga igual en las dos bases y no se replica
@@ -30,7 +30,7 @@ CREATE TABLE catalogo_pais (
     CONSTRAINT uq_catalogo_pais_nombre UNIQUE (nombre_pais),
     CONSTRAINT ck_catalogo_pais_iso    CHECK (REGEXP_LIKE(codigo_iso, '^[A-Z]{2}$', 'c'))
 ) ENGINE = InnoDB;
-
+ 
 -- parametros de replicacion
 -- A.2 parametros_replicacion
 -- Valores fijos de las transformaciones (tasa de cambio, offset horario,
@@ -45,9 +45,9 @@ CREATE TABLE parametros_replicacion (
     -- cada parámetro debe tener al menos un valor
     CONSTRAINT ck_parametros_valor CHECK (valor_numerico IS NOT NULL OR valor_texto IS NOT NULL)
 ) ENGINE = InnoDB;
-
-
-
+ 
+ 
+ 
 -- B. TABLAS DE NEGOCIO
 -- 1. clientes_flota
 CREATE TABLE clientes_flota (
@@ -70,7 +70,7 @@ CREATE TABLE clientes_flota (
     CONSTRAINT fk_clientes_flota_pais      FOREIGN KEY (pais) REFERENCES catalogo_pais (nombre_pais),
     CONSTRAINT ck_clientes_flota_version   CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
-
+ 
 -- centros de operacion
 CREATE TABLE centros_operacion (
     centro_id             INT           NOT NULL AUTO_INCREMENT,
@@ -88,7 +88,7 @@ CREATE TABLE centros_operacion (
     CONSTRAINT ck_centros_operacion_capacidad CHECK (capacidad_maxima > 0),
     CONSTRAINT ck_centros_operacion_version   CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
-
+ 
 -- tipos de vehiculo
 CREATE TABLE tipos_vehiculo (
     tipo_id               INT           NOT NULL AUTO_INCREMENT,
@@ -107,7 +107,7 @@ CREATE TABLE tipos_vehiculo (
     CONSTRAINT ck_tipos_vehiculo_tarifa    CHECK (tarifa_dia_usd >= 0),
     CONSTRAINT ck_tipos_vehiculo_version   CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
-
+ 
 -- 4. unidades (vehículos)
 -- la placa va con formato PCB-1234. Como la base de datos
 -- no distingue mayúsculas (ai_ci), 'pcb-1234' también pasaría. Por eso
@@ -136,7 +136,7 @@ CREATE TABLE unidades (
     CONSTRAINT ck_unidades_odometro CHECK (odometro_km >= 0),
     CONSTRAINT ck_unidades_version  CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
-
+ 
 -- 5. posicion_flota
 -- donde esta cada unidad ahorita, solo un registro por unidad (UNIQUE)
 CREATE TABLE posicion_flota (
@@ -155,8 +155,8 @@ CREATE TABLE posicion_flota (
     CONSTRAINT fk_posicion_flota_centro  FOREIGN KEY (centro_id) REFERENCES centros_operacion (centro_id),
     CONSTRAINT ck_posicion_flota_version CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
-
-
+ 
+ 
 -- 6. contratos
 -- los contratos no se borran, solo se cancelan
 CREATE TABLE contratos (
@@ -182,10 +182,10 @@ CREATE TABLE contratos (
     CONSTRAINT ck_contratos_prioridad  CHECK (nivel_prioridad BETWEEN 1 AND 5),
     CONSTRAINT ck_contratos_version    CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
-
+ 
 -- Índice de apoyo para buscar contratos por unidad y fechas
 CREATE INDEX ix_contratos_unidad_fechas ON contratos (unidad_id, fecha_salida, fecha_retorno);
-
+ 
 -- 7. facturas
 -- un contrato solo se puede facturar una vez (UNIQUE contrato_id)
 CREATE TABLE facturas (
@@ -208,7 +208,7 @@ CREATE TABLE facturas (
     CONSTRAINT ck_facturas_total     CHECK (monto_total_usd = subtotal_usd + impuesto_usd),
     CONSTRAINT ck_facturas_version   CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
-
+ 
 -- 8. extras
 CREATE TABLE extras (
     extra_id              INT           NOT NULL AUTO_INCREMENT,
@@ -224,9 +224,9 @@ CREATE TABLE extras (
     CONSTRAINT ck_extras_costo    CHECK (costo_dia_usd >= 0),
     CONSTRAINT ck_extras_version  CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
-
+ 
 -- 9. factura_extras
-
+ 
 CREATE TABLE factura_extras (
     factura_id            INT           NOT NULL,
     extra_id              INT           NOT NULL,
@@ -244,7 +244,7 @@ CREATE TABLE factura_extras (
     CONSTRAINT ck_factura_extras_subtotal CHECK (subtotal_usd >= 0),
     CONSTRAINT ck_factura_extras_version  CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
-
+ 
 -- 10. movimientos_flota
 -- historial de traslados, nunca se modifica ni se borra
 CREATE TABLE movimientos_flota (
@@ -267,12 +267,12 @@ CREATE TABLE movimientos_flota (
     CONSTRAINT ck_movimientos_flota_km       CHECK (km_recorridos > 0),
     CONSTRAINT ck_movimientos_flota_version  CHECK (version_registro >= 1)
 ) ENGINE = InnoDB;
-
-
+ 
+ 
 -- C. PERMISOS
 -- los permisos los doy tabla por tabla y no con flotamax.* para que cada
 -- usuario solo tenga lo que necesita
-
+ 
 -- usuario de operacion normal de FlotaMax
 GRANT SELECT ON flotamax.catalogo_pais          TO 'flotamax_app'@'%';
 GRANT SELECT ON flotamax.parametros_replicacion TO 'flotamax_app'@'%';
@@ -287,7 +287,7 @@ GRANT SELECT, INSERT, UPDATE ON flotamax.extras            TO 'flotamax_app'@'%'
 GRANT SELECT, INSERT         ON flotamax.facturas          TO 'flotamax_app'@'%';
 GRANT SELECT, INSERT         ON flotamax.factura_extras    TO 'flotamax_app'@'%';
 GRANT SELECT, INSERT         ON flotamax.movimientos_flota TO 'flotamax_app'@'%';
-
+ 
 -- usuario de replicacion
 GRANT SELECT ON flotamax.catalogo_pais          TO 'repl_mysql'@'%';
 GRANT SELECT ON flotamax.parametros_replicacion TO 'repl_mysql'@'%';
@@ -302,10 +302,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.contratos         TO 'repl_mysq
 GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.facturas          TO 'repl_mysql'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.extras            TO 'repl_mysql'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.factura_extras    TO 'repl_mysql'@'%';
-GRANT SELECT, INSERT                 ON flotamax.movimientos_flota TO 'repl_mysql'@'%';
-
+-- movimientos_flota sin DELETE: la replicacion tambien manda UPDATE (eliminado, version)
+GRANT SELECT, INSERT, UPDATE         ON flotamax.movimientos_flota TO 'repl_mysql'@'%';
+ 
 -- revision rapida: tienen que salir 12 tablas sin contar las de la bitacora
 SELECT table_name, table_rows
 FROM   information_schema.tables
 WHERE  table_schema = 'flotamax'
 ORDER  BY table_name;
+ 
