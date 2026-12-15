@@ -24,7 +24,7 @@ const getDLQ = async (req, res) => {
                 WHERE estado_replicacion = 'DLQ'
                 ORDER BY fecha_hora_utc DESC
             `);
-            const dlqMysql = rows.map(row => ({
+            dlq = dlq.concat(rows.map(row => ({
                 id_evento: row.id_evento,
                 tabla_afectada: row.tabla_afectada,
                 nodo_origen: row.nodo_origen,
@@ -34,8 +34,7 @@ const getDLQ = async (req, res) => {
                 mensaje_error: row.mensaje_error,
                 datos_json: row.datos_nuevos_json ? JSON.parse(row.datos_nuevos_json) : {},
                 motor: 'MYSQL'
-            }));
-            dlq = dlq.concat(dlqMysql);
+            })));
         } catch (e) {
             console.error("Error DLQ MySQL: ", e.message);
         }
@@ -57,7 +56,7 @@ const getDLQ = async (req, res) => {
                 WHERE estado_replicacion = 'DLQ'
                 ORDER BY fecha_hora_utc DESC
             `);
-            const dlqOra = result.rows.map(row => ({
+            dlq = dlq.concat(result.rows.map(row => ({
                 id_evento: row.ID_EVENTO,
                 tabla_afectada: row.TABLA_AFECTADA,
                 nodo_origen: row.NODO_ORIGEN,
@@ -67,12 +66,12 @@ const getDLQ = async (req, res) => {
                 mensaje_error: row.MENSAJE_ERROR,
                 datos_json: row.DATOS_NUEVOS_JSON ? JSON.parse(row.DATOS_NUEVOS_JSON) : {},
                 motor: 'ORACLE'
-            }));
-            dlq = dlq.concat(dlqOra);
+            })));
         } catch (e) {
             console.error("Error DLQ Oracle: ", e.message);
         }
-        dlq.sort((a, b) => new Date(b.fecha_hora_utc) - new Date(a.fecha_hora_utc));
+        dlq.sort((a, b) => new Date(b.fecha_hora_utc || b.FECHA_HORA_UTC) - new Date(a.fecha_hora_utc || a.FECHA_HORA_UTC));
+        res.json(dlq);
     } catch (error) {
         console.error("Error obteniendo DLQ: ", error);
         res.status(500).json({ error: error.message });

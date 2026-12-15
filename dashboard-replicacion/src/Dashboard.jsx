@@ -26,34 +26,43 @@ export default function Dashboard({ rol }) {
   const [filtroOrigen, setFiltroOrigen] = useState('');
   const [mostrarFiltros, setMostrarFiltros] = useState(false);
 
-  // Función para cargar los datos
-  const cargarDatos = async () => {
-    try {
-      const resultados = await Promise.allSettled([fetchIndicadores(), fetchEventos()]);
-
-      if (resultados[0].status === 'fulfilled') {
-        setIndicadores(resultados[0].value);
-      } else {
-        console.error("Error cargando indicadores:", resultados[0].reason);
-      }
-
-      if (resultados[1].status === 'fulfilled' && Array.isArray(resultados[1].value)) {
-        setEventos(resultados[1].value);
-      } else {
-        console.error("Error cargando eventos:", resultados[1].reason);
-        setEventos([]);
-      }
-    } catch (error) {
-      console.error('Error al cargar datos:', error);
-    } finally {
-      setCargando(false);
-    }
-  };
+  //Indicadores cada 10 s
   useEffect(() => {
-    cargarDatos();
-    const interval = setInterval(cargarDatos, 10000);
-    return () => clearInterval(interval);
+    const cargarIndicadores = async () => {
+      try {
+        const data = await fetchIndicadores();
+        setIndicadores(data);
+      } catch (e) {
+        console.error('Error indicadores: ',e);
+      }
+      finally {
+        setCargando(false);
+      }
+    };
+    cargarIndicadores();
+    const interval = setInterval(cargarIndicadores, 10000);
+    return() => clearInterval(interval);
   }, []);
+
+  //Eventos se recargan cuando cambian filtros
+  useEffect(() => {
+    const cargarEventos = async () => {
+      try {
+        const data = await fetchEventos({
+          tabla: filtroTabla,
+          estado: filtroEstado,
+          origen: filtroOrigen
+        });
+        setEventos(Array.isArray(data) ? data : []);
+      } catch (e) {
+        console.error('Error eventos: ',e);
+      }
+    };
+
+    cargarEventos();
+    const interval = setInterval(cargarEventos, 10000);
+    return () => clearInterval(interval);
+  }, [filtroTabla, filtroEstado, filtroOrigen]);
 
   // Datos de gráficas
   const dataEventosTiempo = useMemo(() => {
@@ -71,9 +80,8 @@ export default function Dashboard({ rol }) {
       const d = new Date(fecha);
       const key = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
       if (buckets[key]) {
-        const estado = (ev.ESTADO_REPLICACION || ev.estado_replicacion || '').toUpperCase();
-        if (estado === 'APLICADO') buckets[key].eventos++;
-        else if (estado === 'ERROR' || estado === 'DLQ') buckets[key].errores++;
+        if (ev.estado_replicacion === 'APLICADO') buckets[key].eventos++;
+        else if (ev.estado_replicacion === 'ERROR' || ev.estado_replicacion === 'DLQ') buckets[key].errores++;
       }
     });
     return Object.values(buckets).reverse();
@@ -92,7 +100,10 @@ export default function Dashboard({ rol }) {
       const res = await enviarComando(accion, idEvento);
       if (res.success) {
         alert(res.message);
-        cargarDatos();
+        const data = await fetchEventos({
+          tabla: filtroTabla, estado: filtroEstado, origen: filtroOrigen
+        });
+        setEventos(Array.isArray(data) ? data : []);
       } else {
         alert('Error al ejecutar la accion: ' + res.message);
       }
@@ -101,21 +112,6 @@ export default function Dashboard({ rol }) {
       alert("Error de conexion con backend");
     }
   };
-
-  const eventosFiltrados = useMemo(() => {
-    if (!Array.isArray(eventos)) return [];
-    return eventos.filter(ev => {
-      //Normalizar los datos
-      const tabla = (ev.TABLA_AFECTADA || ev.tabla_afectada || '').toLowerCase();
-      const estado = (ev.ESTADO_REPLICACION || ev.estado_replicacion || '').toUpperCase();
-      const origen = (ev.NODO_ORIGEN || ev.nodo_origen || '').toUpperCase();
-      const coincideTabla = filtroTabla === '' || tabla.includes(filtroTabla.toLowerCase());
-      const coincideEstado = filtroEstado === '' || estado === filtroEstado;
-      const coincideOrigen = filtroOrigen === '' || origen === filtroOrigen;
-
-      return coincideTabla && coincideEstado && coincideOrigen;
-    });
-  }, [eventos, filtroTabla, filtroEstado, filtroOrigen]);
 
   //Funcion para limpiar filtros
   const limpiarFiltros = () => {
@@ -127,7 +123,7 @@ export default function Dashboard({ rol }) {
   //Funcion para exportar CSV
   const handleExportar = (formato) => {
     //Preparar los datos normalizados para que se vea limpio
-    const datosParaExportar = eventosFiltrados.map(ev => ({
+    const datosParaExportar = eventos.map(ev => ({
       ID_EVENTO: ev.ID_EVENTO || ev.id_evento,
       Tabla: ev.TABLA_AFECTADA || ev.tabla_afectada,
       Origen: ev.NODO_ORIGEN || ev.nodo_origen,
@@ -168,7 +164,7 @@ export default function Dashboard({ rol }) {
         <CardIcon icon={<ArrowRightLeft className="text-indigo-500" />} title="Pendientes M->O" value={indicadores?.pendientesMysql} />
         <CardIcon icon={<AlertTriangle className="text-red-500" />} title="Conflictos" value={indicadores?.conflictos} />
         <CardIcon icon={<Database className="text-orange-500" />} title="Tamaño DLQ" value={indicadores?.dlq} />
-        <CardIcon icon={<CheckCircle className="text-green-500" />} title="Última Reconciliación" value={indicadores?.ultimaReconciliacion ? new Date(indicadores.ultimaReconciliacion).toLocaleString() : 'N/A'} />
+        <CardIcon icon={<CheckCircle className="text-green-500" />} title="Última Reconciliación" value={indicadores?.ultimaReconciliacion && indicadores.ultimaReconciliacion !== 'N/A' ? new Date(indicadores.ultimaReconciliacion).toLocaleString('es-HN', {timeZone: 'America/Tegucigalpa'}) : 'N/A'} />
         <CardIcon icon={<AlertTriangle className="text-yellow-500" />} title="Tabla c/ más errores" value={indicadores?.tablaConMasErrores || 'N/A'} />
       </div>
 
@@ -272,7 +268,7 @@ export default function Dashboard({ rol }) {
               <X size={14} /> Limpiar filtros
             </button>
             <span className="text-xs text-gray-500 ml-auto font-medium">
-              Mostrando {eventosFiltrados.length} de {eventos.length} eventos
+              Mostrando {eventos.length} eventos
             </span>
           </div>
         )}
@@ -290,14 +286,14 @@ export default function Dashboard({ rol }) {
               </tr>
             </thead>
             <tbody>
-              {eventosFiltrados.length === 0 ? (
+              {eventos.length === 0 ? (
                 <tr>
                   <td colSpan={(puedeReprocesar || puedeResolver) ? 7 : 6} className="text-center py-8 text-gray-500 italic">
                     No se encontraron eventos con los filtros seleccionados
                   </td>
                 </tr>
               ) : (
-                eventosFiltrados.map((ev) => {
+                eventos.map((ev) => {
                   const id = ev.ID_EVENTO || ev.id_evento;
                   const tabla = ev.TABLA_AFECTADA || ev.tabla_afectada;
                   const origen = ev.NODO_ORIGEN || ev.nodo_origen;

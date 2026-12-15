@@ -24,8 +24,13 @@ export const fetchIndicadores = async () => {
     return await peticionFetch('/indicadores');
 };
 
-export const fetchEventos = async () => {
-    return await peticionFetch('/eventos');
+export const fetchEventos = async (filtros = {}) => {
+    const params = new URLSearchParams();
+    if(filtros.tabla) params.append('tabla', filtros.tabla);
+    if(filtros.estado) params.append('estado', filtros.estado);
+    if(filtros.origen) params.append('origen', filtros.origen);
+    const qs = params.toString();
+    return await peticionFetch(`/eventos${qs ? '?' + qs : ''}`);
 };
 
 //Comandos

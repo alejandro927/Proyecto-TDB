@@ -151,7 +151,7 @@ export default function Reconciliacion({ rol }) {
                             }`}>
                             {ultimaReconciliacion.estado === 'EXITOSO' ? (<CheckCircle size={48} className="text-green-500 mx-auto mb-2" />) : (<XCircle size={48} className="text-red-500 mx-auto mb-2" />)}
                             <p className="font-bold text-gray-800 text-lg">{ultimaReconciliacion.estado}</p>
-                            <p className="text-sm text-gray-500">{new Date(ultimaReconciliacion.fecha_fin).toLocaleString()}</p>
+                            <p className="text-sm text-gray-500">{new Date(ultimaReconciliacion.fecha_fin).toLocaleString('es-HN', {timeZone: 'America/Tegucigalpa'})}</p>
                         </div>
                         <ul className="text-sm text-gray-600 space-y-2">
                             <li className="flex justify-between border-b pb-1">

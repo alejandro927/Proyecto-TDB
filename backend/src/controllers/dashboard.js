@@ -14,6 +14,7 @@ const getIndicadores = async (req, res) => {
     let ultimaReconciliacion = null;
     let tablaConMasErrores = 'N/A';
     let jobsActivos = 0;
+    let ultimaISO = 'N/A';
 
     try {
         //Probar conexion a Oracle y contar registros pendientes
@@ -56,6 +57,9 @@ const getIndicadores = async (req, res) => {
             if (ultimoOra) {
                 const diff = (new Date() - new Date(ultimoOra)) / 1000;
                 if (diff > retraso) retraso = diff;
+                if (!ultimaReconciliacion || new Date(ultimoOra) > new Date(ultimaReconciliacion)) {
+                    ultimaReconciliacion = ultimoOra;
+                }
             }
         } catch (e) {
             console.error("Fallo Oracle: ", e.message);
@@ -110,10 +114,17 @@ const getIndicadores = async (req, res) => {
             );
             const ultimaMysql = rowsUltima[0].ultima;
             if (ultimaMysql) {
-                const diff = (new Date() - new Date(ultimaMysql)) / 1000;
-                if (diff > retraso) retraso = diff;
                 if (!ultimaReconciliacion || new Date(ultimaMysql) > new Date(ultimaReconciliacion)) {
                     ultimaReconciliacion = ultimaMysql;
+                }
+            }
+            if (typeof ultimaMysql === 'string' && !ultimaMysql.endsWith('Z')) {
+                ultimaMysql = ultimaMysql.replace(' ', 'T') + 'Z';
+            }
+            if (ultimaReconciliacion) {
+                const d = new Date(ultimaReconciliacion);
+                if (!isNaN(d.getTime())) {
+                    ultimaISO = d.toISOString();
                 }
             }
 
@@ -131,7 +142,7 @@ const getIndicadores = async (req, res) => {
             conflictos: conflictos,
             dlq: dlq,
             jobsActivos: jobsActivos,
-            ultimaReconciliacion: ultimaReconciliacion || 'N/A',
+            ultimaReconciliacion: ultimaISO,
             tablaConMasErrores: tablaConMasErrores
         });
     }
@@ -147,50 +158,95 @@ const getIndicadores = async (req, res) => {
 
 //Obtener ultimos eventos
 const getEventos = async (req, res) => {
-    let conexMysql = null;
-    let conexOra = null;
     let eventos = [];
+
+    const { tabla, estado, origen, limit } = req.query;
+    const hayFiltro = !!(tabla || estado || origen);
+
     try {
-        try {
-            //probar con mysql
-            conexMysql = await getMySQLConnection();
-            const [rows] = await conexMysql.execute(
-                `SELECT id_evento, tabla_afectada, nodo_origen, tipo_operacion, estado_replicacion, fecha_hora_utc
-             FROM bitacora_replicacion
-             ORDER BY orden_evento 
-             DESC LIMIT 10`
-            );
-            eventos = eventos.concat(rows);
-        }
-        catch (Mysqlerror) {
-            console.warn("MySQL no esta disponible. ", Mysqlerror.message);
-        }
-        try {
-            //probar con oracle
-            conexOra = await getOracleConnection();
-            const result = await conexOra.execute(
-                `SELECT id_evento, tabla_afectada, nodo_origen, tipo_operacion, estado_replicacion, fecha_hora_utc
-             FROM rutasur.bitacora_replicacion
-             ORDER BY orden_evento 
-             DESC FETCH FIRST 10 ROWS ONLY`
-            );
-            eventos = eventos.concat(result.rows);
-        }
-        catch (Oraerror) {
-            console.warn("Oracle no esta disponible. ", Oraerror.message);
+        //Ejecutar ambas consultas en paralelo
+        const [resMysql, resOra] = await Promise.allSettled([
+            (async () => {
+                const conn = await getMySQLConnection();
+                try {
+                    const [rows] = await conn.execute(
+                        `SELECT id_evento, tabla_afectada, nodo_origen, tipo_operacion, estado_replicacion, fecha_hora_utc
+                         FROM bitacora_replicacion
+                         ORDER BY orden_evento DESC`
+                    );
+                    return rows;
+                } finally {
+                    await conn.end();
+                }
+            })(),
+            (async () => {
+                const conn = await getOracleConnection();
+                try {
+                    const result = await conn.execute(
+                        `SELECT id_evento, tabla_afectada, nodo_origen, tipo_operacion, estado_replicacion, fecha_hora_utc
+                         FROM rutasur.bitacora_replicacion
+                         ORDER BY orden_evento DESC`
+                    );
+                    return result.rows.map(r => ({
+                        id_evento: r.ID_EVENTO,
+                        tabla_afectada: r.TABLA_AFECTADA,
+                        nodo_origen: r.NODO_ORIGEN,
+                        tipo_operacion: r.TIPO_OPERACION,
+                        estado_replicacion: r.ESTADO_REPLICACION,
+                        fecha_hora_utc: r.FECHA_HORA_UTC
+                    }));
+                } finally {
+                    await conn.close();
+                }
+            })()
+        ]);
+
+        if (resMysql.status === 'fulfilled') {
+            eventos = eventos.concat(resMysql.value);
+        } else {
+            console.warn("MySQL no disponible:", resMysql.reason?.message);
         }
 
-        //Ordenar por fecha
-        eventos.sort((a, b) => new Date(b.fecha_hora_utc || b.FECHA_HORA_UTC) - new Date(a.fecha_hora_utc || a.FECHA_HORA_UTC));
-        eventos = eventos.slice(0, 10);
-        res.json(eventos);
+        if (resOra.status === 'fulfilled') {
+            eventos = eventos.concat(resOra.value);
+        } else {
+            console.warn("Oracle no disponible:", resOra.reason?.message);
+        }
+
+        //Normalizar claves
+        let normalizados = eventos.map(ev => ({
+            id_evento: ev.id_evento,
+            tabla_afectada: ev.tabla_afectada,
+            nodo_origen: ev.nodo_origen,
+            tipo_operacion: ev.tipo_operacion,
+            estado_replicacion: ev.estado_replicacion,
+            fecha_hora_utc: ev.fecha_hora_utc
+        }));
+
+        //Aplicar filtros
+        if (tabla) {
+            normalizados = normalizados.filter(e => (e.tabla_afectada || '').toLowerCase().includes(tabla.toLowerCase()));
+        }
+        if (estado) {
+            normalizados = normalizados.filter(e => (e.estado_replicacion || '').toUpperCase() === estado.toUpperCase());
+        }
+        if (origen) {
+            normalizados = normalizados.filter(e => (e.nodo_origen || '').toUpperCase() === origen.toUpperCase());
+        }
+
+        //Ordenar por fecha descendente
+        normalizados.sort((a, b) => new Date(b.fecha_hora_utc || b.FECHA_HORA_UTC) - new Date(a.fecha_hora_utc || a.FECHA_HORA_UTC));
+
+        //Si no hay filtros, limitar a 10
+        if (!hayFiltro) {
+            const n = parseInt(limit) || 10;
+            normalizados = normalizados.slice(0, n);
+        }
+
+        res.json(normalizados);
     } catch (error) {
         console.error("Error en getEventos:", error);
         res.status(500).json({ error: error.message });
-    }
-    finally {
-        if (conexMysql) await conexMysql.end();
-        if (conexOra) await conexOra.close();
     }
 };
 
@@ -210,16 +266,16 @@ const enviarComando = async (req, res) => {
                 if (rows.length > 0) {
                     //Se maneja el procedimiento
                     try {
-                        await conexMysql.execute(`CALL dashboard.prc_reprocesar_dlq_mysql(?)`, [id_evento]);
+                        await conexMysql.execute(`CALL replicador.prc_reprocesar_dlq_mysql(?)`, [id_evento]);
                     } catch (procError) {
-                        await conexMysql.execute(`UPDATE bitacora_replicacion SET estado_replicacion = 'PENDIENTE', intentos_replicacion = 0, mensaje_error = NULL, proximo_intento = NULL WHERE id_evento = ? AND estado_replicacion = 'DLQ`, [id_evento]);
+                        await conexMysql.execute(`UPDATE bitacora_replicacion SET estado_replicacion = 'PENDIENTE', intentos_replicacion = 0, mensaje_error = NULL, proximo_intento = NULL WHERE id_evento = ? AND estado_replicacion = 'DLQ'`, [id_evento]);
                     }
                     return res.json({ success: true, message: `Evento ${id_evento} reprocesado desde DLQ (MySQL).` });
                 }
             } catch (e) {
                 console.error("Error intentando reprocesar en MySQL: ", e.message);
             }
-            finally{
+            finally {
                 if (conexMysql) {
                     await conexMysql.end();
                     conexMysql = null;
@@ -229,29 +285,29 @@ const enviarComando = async (req, res) => {
             try {
                 conexOra = await getOracleConnection();
                 //Verificar si existe en DLQ de Mysql
-                const result = await conexOra.execute(`SELECT id_evento FROM rutasur.bitacora_replicacion WHERE id_evento = :id AND estado_replicacion = 'DLQ'`, {id: id_evento});
+                const result = await conexOra.execute(`SELECT id_evento FROM rutasur.bitacora_replicacion WHERE id_evento = :id AND estado_replicacion = 'DLQ'`, { id: id_evento });
                 if (result.rows.length > 0) {
                     try {
-                        await conexOra.execute(`BEGIN rutasur.prc_reprocesar_dlq(:id); END;`,{ id: id_evento}, { autoCommit: true });
+                        await conexOra.execute(`BEGIN rutasur.prc_reprocesar_dlq(:id); END;`, { id: id_evento }, { autoCommit: true });
                         return res.json({ success: true, message: `Evento ${id_evento} reprocesado desde DLQ (Oracle).` });
                     } catch (procErr) {
                         //Capturar ORA-20201
-                        if(procErr.message && procErr.message.includes('ORA-20201')){
-                            return res.status(404).json({ success: false, message: 'El evento no esta en DLQ (Oracle).'});
+                        if (procErr.message && procErr.message.includes('ORA-20201')) {
+                            return res.status(404).json({ success: false, message: 'El evento no esta en DLQ (Oracle).' });
                         }
-                        throw procErr;                        
+                        throw procErr;
                     }
                 }
             } catch (e) {
                 console.error("Error intentando reprocesar en Oracle: ", e.message);
             }
-            finally{
+            finally {
                 if (conexOra) {
                     await conexOra.close();
                     conexOra = null;
                 }
             }
-            return res.status(404).json({ success: false, message: 'El evento no encontrado en ningun motor.'});
+            return res.status(404).json({ success: false, message: 'El evento no encontrado en ningun motor.' });
         }
         if (accion === 'RESOLVER_CONFLICTO_ORACLE' || accion === 'RESOLVER_CONFLICTO_MYSQL') {
             //Colocar el evento en PENDIENTE
@@ -269,7 +325,7 @@ const enviarComando = async (req, res) => {
             if (result.affectedRows === 0) {
                 return res.status(404).json({ success: false, message: 'Conflicto no encontrado en MySQL.' });
             }
-            return res.json({ success: true, message: `Conflicto ${id_evento} resuelto. ${nuevoEstado === 'PENDIENTE' ? 'Se aplicará versión de Oracle.' : 'Se mantiene versión de MySQL.'}`});
+            return res.json({ success: true, message: `Conflicto ${id_evento} resuelto. ${nuevoEstado === 'PENDIENTE' ? 'Se aplicará versión de Oracle.' : 'Se mantiene versión de MySQL.'}` });
         }
         return res.status(400).json({ success: false, message: 'Accion no valida' });
     }
