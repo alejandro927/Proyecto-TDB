@@ -1,5 +1,5 @@
 //Funcion para convertir un arreglo de objetos a formato CSV y descargarlo
-export const exportarCSV = (datos, nombreArchivo = reporte.csv) => {
+export const exportarCSV = (datos, nombreArchivo = 'reporte.csv') => {
     if (!datos || datos.length === 0) {
         alert('No hay datos para reportar');
         return;
@@ -14,7 +14,7 @@ export const exportarCSV = (datos, nombreArchivo = reporte.csv) => {
     //Crear las filas con los datos
     const filasDatos = datos.map(obj => {
         return cabeceras.map(cabecera => {
-            let valor = obj[cabecera] === null | obj[cabecera] === undefined ? '' : String(obj[cabecera]);
+            let valor = obj[cabecera] === null || obj[cabecera] === undefined ? '' : String(obj[cabecera]);
             //Si el valor contiene comas, comillas o saltos de linea se agrega entre comillas dobles internas
             if (valor.includes(',') || valor.includes('"') || valor.includes('\n')) {
                 valor = `"${valor.replace(/"/g, '""')}"`; //Comillas dobles como internas

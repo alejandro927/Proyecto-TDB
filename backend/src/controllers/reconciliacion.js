@@ -66,7 +66,7 @@ const ejecutarReconciliacion = async (req, res) => {
         connMysql = await getMySQLConnection();
 
         const discrepancias = [];
-        const tablasRevisadas = 0;
+        let tablasRevisadas = 0;
 
         for(const tabla of MAPEO_TABLAS){
             tablasRevisadas++;

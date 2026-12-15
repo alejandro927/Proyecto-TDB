@@ -11,20 +11,6 @@ import { fetchIndicadores, fetchEventos, enviarComando } from './services/api';
 import { exportarCSV, exportarJSON } from './utils/exportCsv';
 import { tienePermiso } from './utils/permisos';
 
-// Datos de gráficas (provisionales)
-const dataEventosTiempo = [
-  { hora: '10:00', eventos: 40, errores: 2 },
-  { hora: '10:05', eventos: 55, errores: 0 },
-  { hora: '10:10', eventos: 30, errores: 5 },
-  { hora: '10:15', eventos: 70, errores: 1 },
-  { hora: '10:20', eventos: 85, errores: 0 },
-];
-
-const dataPendientes = [
-  { direccion: 'Oracle -> MySQL', pendientes: 12 },
-  { direccion: 'MySQL -> Oracle', pendientes: 5 },
-];
-
 export default function Dashboard({ rol }) {
   const puedeReprocesar = tienePermiso(rol, 'reprocesarDLQ');
   const puedeResolver = tienePermiso(rol, 'resolverConflicto');
@@ -42,37 +28,63 @@ export default function Dashboard({ rol }) {
 
   // Función para cargar los datos
   const cargarDatos = async () => {
-  try {
-    console.log("Iniciando cargarDatos...");
-    const resultados = await Promise.allSettled([fetchIndicadores(), fetchEventos()]);
-    
-    console.log("Resultado 0 (indicadores):", resultados[0]);
-    console.log("Resultado 1 (eventos):", resultados[1]);
-    
-    if (resultados[0].status === 'fulfilled') {
-      console.log("Valor de indicadores:", resultados[0].value);
-      setIndicadores(resultados[0].value);
-    } else {
-      console.error("Error cargando indicadores:", resultados[0].reason);
+    try {
+      const resultados = await Promise.allSettled([fetchIndicadores(), fetchEventos()]);
+
+      if (resultados[0].status === 'fulfilled') {
+        setIndicadores(resultados[0].value);
+      } else {
+        console.error("Error cargando indicadores:", resultados[0].reason);
+      }
+
+      if (resultados[1].status === 'fulfilled' && Array.isArray(resultados[1].value)) {
+        setEventos(resultados[1].value);
+      } else {
+        console.error("Error cargando eventos:", resultados[1].reason);
+        setEventos([]);
+      }
+    } catch (error) {
+      console.error('Error al cargar datos:', error);
+    } finally {
+      setCargando(false);
     }
-    
-    if (resultados[1].status === 'fulfilled' && Array.isArray(resultados[1].value)) {
-      setEventos(resultados[1].value);
-    } else {
-      console.error("Error cargando eventos:", resultados[1].reason);
-      setEventos([]);
-    }
-  } catch (error) {
-    console.error('Error al cargar datos:', error);
-  } finally {
-    setCargando(false);
-  }
-};
+  };
   useEffect(() => {
     cargarDatos();
     const interval = setInterval(cargarDatos, 10000);
     return () => clearInterval(interval);
   }, []);
+
+  // Datos de gráficas
+  const dataEventosTiempo = useMemo(() => {
+    if (!Array.isArray(eventos) || eventos.length === 0) return;
+    const ahora = new Date();
+    const buckets = {};
+    for (let i = 0; i < 20; i++) {
+      const t = new Date(ahora.getTime() - i * 60000);
+      const key = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+      buckets[key] = { hora: key, eventos: 0, errores: 0 };
+    }
+    eventos.forEach(ev => {
+      const fecha = ev.FECHA_HORA_UTC || ev.fecha_hora_utc;
+      if (!fecha) return;
+      const d = new Date(fecha);
+      const key = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      if (buckets[key]) {
+        const estado = (ev.ESTADO_REPLICACION || ev.estado_replicacion || '').toUpperCase();
+        if (estado === 'APLICADO') buckets[key].eventos++;
+        else if (estado === 'ERROR' || estado === 'DLQ') buckets[key].errores++;
+      }
+    });
+    return Object.values(buckets).reverse();
+  }, [eventos]);
+
+  const dataPendientes = useMemo(() => {
+    return [
+      { direccion: 'Oracle -> MySQL', pendientes: indicadores?.pendientesOracle || 0 },
+      { direccion: 'MySQL -> Oracle', pendientes: indicadores?.pendientesMysql || 0 }
+    ];
+  }, [indicadores]);
 
   const handleAccion = async (accion, idEvento) => {
     if (!puedeReprocesar && !puedeResolver) return;
@@ -129,11 +141,11 @@ export default function Dashboard({ rol }) {
     if (formato === 'CSV') {
       exportarCSV(datosParaExportar, `eventos_replicacion_${fechaArchivo}.csv`);
     }
-    else if (formato === 'JSON'){
+    else if (formato === 'JSON') {
       exportarJSON(datosParaExportar, `eventos_replicacion_${fechaArchivo}.json`);
     }
 
-    
+
   }
 
   if (cargando) {
@@ -141,7 +153,7 @@ export default function Dashboard({ rol }) {
       <div className="p-10 text-center font-bold text-xl"> Cargando datos del dashboard... </div>
     );
   }
-console.log("Indicadores actuales:", indicadores);
+  console.log("Indicadores actuales:", indicadores);
   return (
     <div className="p-6">
 
@@ -206,13 +218,13 @@ console.log("Indicadores actuales:", indicadores);
             </button>
             {puedeExportar && (
               <>
-            <button onClick={() => handleExportar('CSV')} className="flex items-center gap-2 text-sm text-gray-600 hover:text-green-700 border border-gray-300 px-3 py-1 rounded-md hover:bg-green-50 transition">
-              <Download size={16} /> Exportar CSV
-            </button>
-            <button onClick={() => handleExportar('JSON')} className="flex items-center gap-2 text-sm text-gray-600 hover:text-green-700 border border-gray-300 px-3 py-1 rounded-md hover:bg-green-50 transition">
-              <Download size={16} /> Exportar JSON
-            </button>
-            </>
+                <button onClick={() => handleExportar('CSV')} className="flex items-center gap-2 text-sm text-gray-600 hover:text-green-700 border border-gray-300 px-3 py-1 rounded-md hover:bg-green-50 transition">
+                  <Download size={16} /> Exportar CSV
+                </button>
+                <button onClick={() => handleExportar('JSON')} className="flex items-center gap-2 text-sm text-gray-600 hover:text-green-700 border border-gray-300 px-3 py-1 rounded-md hover:bg-green-50 transition">
+                  <Download size={16} /> Exportar JSON
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -241,6 +253,8 @@ console.log("Indicadores actuales:", indicadores);
                 <option value="APLICADO">APLICADO</option>
                 <option value="CONFLICTO">CONFLICTO</option>
                 <option value="DLQ">DLQ</option>
+                <option value="ERROR">ERROR</option>
+                <option value="DESCARTADO">DESCARTADO</option>
               </select>
             </div>
             <div>
@@ -262,76 +276,80 @@ console.log("Indicadores actuales:", indicadores);
             </span>
           </div>
         )}
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="border-b text-gray-500 text-sm">
-              <th className="py-2 px-4">ID</th>
-              <th className="py-2 px-4">Tabla</th>
-              <th className="py-2 px-4">Origen</th>
-              <th className="py-2 px-4">Operación</th>
-              <th className="py-2 px-4">Estado</th>
-              <th className="py-2 px-4">Fecha UTC</th>
-              {(puedeReprocesar || puedeResolver) && <th className="py-2 px-4 text-center">Acciones</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {eventosFiltrados.length === 0 ? (
-              <tr>
-                <td colSpan={(puedeReprocesar || puedeResolver) ? 7 : 6} className="text-center py-8 text-gray-500 italic">
-                  No se encontraron eventos con los filtros seleccionados
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b text-gray-500 text-sm">
+                <th className="py-2 px-4">ID</th>
+                <th className="py-2 px-4">Tabla</th>
+                <th className="py-2 px-4">Origen</th>
+                <th className="py-2 px-4">Operación</th>
+                <th className="py-2 px-4">Estado</th>
+                <th className="py-2 px-4">Fecha UTC</th>
+                {(puedeReprocesar || puedeResolver) && <th className="py-2 px-4 text-center">Acciones</th>}
               </tr>
-            ) : (
-            eventosFiltrados.map((ev) => {
-              const id = ev.ID_EVENTO || ev.id_evento;
-              const tabla = ev.TABLA_AFECTADA || ev.tabla_afectada;
-              const origen = ev.NODO_ORIGEN || ev.nodo_origen;
-              const operacion = ev.TIPO_OPERACION || ev.tipo_operacion;
-              const estado = ev.ESTADO_REPLICACION || ev.estado_replicacion;
-              const fecha = ev.FECHA_HORA_UTC || ev.fecha_hora_utc;
-
-              return (
-                <tr key={id} className="border-b text-sm hover:bg-gray-50">
-                  <td className="py-2 px-4 text-xs font-mono">{id}</td>
-                  <td className="py-2 px-4 font-semibold text-gray-700">{tabla}</td>
-                  <td className="py-2 px-4">{origen}</td>
-                  <td className="py-2 px-4">{operacion}</td>
-                  <td className="py-2 px-4">
-                    <span className={`px-2 py-1 rounded-full text-xs font-semibold ${estado === 'APLICADO' ? 'bg-green-100 text-green-700' :
-                      estado === 'DLQ' ? 'bg-red-100 text-red-700' :
-                        estado === 'CONFLICTO' ? 'bg-yellow-100 text-yellow-700' :
-                          'bg-gray-100 text-gray-700'
-                      }`}>
-                      {estado}
-                    </span>
+            </thead>
+            <tbody>
+              {eventosFiltrados.length === 0 ? (
+                <tr>
+                  <td colSpan={(puedeReprocesar || puedeResolver) ? 7 : 6} className="text-center py-8 text-gray-500 italic">
+                    No se encontraron eventos con los filtros seleccionados
                   </td>
-                  <td className="py-2 px-4">{fecha ? new Date(fecha).toLocaleString() : 'N/A'}</td>
-
-                  {(puedeReprocesar || puedeResolver) && (
-                    <td className="py-2 text-center">
-                      {puedeReprocesar && estado === 'DLQ' && (
-                        <button onClick={() => handleAccion('REPROCESAR_DLQ', id)} className="flex items-center gap-1 mx-auto text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded hover:bg-blue-200">
-                          <Play size={12} /> Reprocesar DLQ
-                        </button>
-                      )}
-                      {puedeResolver && estado === 'CONFLICTO' && (
-                        <div className="flex justify-center gap-1">
-                          <button onClick={() => handleAccion('RESOLVER_CONFLICTO_ORACLE', id)} className="text-xs bg-yellow-100 text-yellow-700 px-2 py-1 rounded hover:bg-yellow-200">
-                            Gana Oracle
-                          </button>
-                          <button onClick={() => handleAccion('RESOLVER_CONFLICTO_MYSQL', id)} className="text-xs bg-yellow-100 text-yellow-700 px-2 py-1 rounded hover:bg-yellow-200 ml-2">
-                            Gana MySQL
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  )}
                 </tr>
-              );
-            })
-          )}
-          </tbody>
-        </table>
+              ) : (
+                eventosFiltrados.map((ev) => {
+                  const id = ev.ID_EVENTO || ev.id_evento;
+                  const tabla = ev.TABLA_AFECTADA || ev.tabla_afectada;
+                  const origen = ev.NODO_ORIGEN || ev.nodo_origen;
+                  const operacion = ev.TIPO_OPERACION || ev.tipo_operacion;
+                  const estado = ev.ESTADO_REPLICACION || ev.estado_replicacion;
+                  const fecha = ev.FECHA_HORA_UTC || ev.fecha_hora_utc;
+
+                  return (
+                    <tr key={id} className="border-b text-sm hover:bg-gray-50">
+                      <td className="py-2 px-4 text-xs font-mono">{id}</td>
+                      <td className="py-2 px-4 font-semibold text-gray-700">{tabla}</td>
+                      <td className="py-2 px-4">{origen}</td>
+                      <td className="py-2 px-4">{operacion}</td>
+                      <td className="py-2 px-4">
+                        <span className={`px-2 py-1 rounded-full text-xs font-semibold ${estado === 'APLICADO' ? 'bg-green-100 text-green-700' :
+                          estado === 'DLQ' ? 'bg-red-100 text-red-700' :
+                            estado === 'CONFLICTO' ? 'bg-yellow-100 text-yellow-700' :
+                              estado === 'ERROR' ? 'bg-orange-100 text-orange-700' :
+                                estado === 'DESCARTADO' ? 'bg-gray-200 text-gray-700' :
+                                  'bg-gray-100 text-gray-700'
+                          }`}>
+                          {estado}
+                        </span>
+                      </td>
+                      <td className="py-2 px-4">{fecha ? new Date(fecha).toLocaleString() : 'N/A'}</td>
+
+                      {(puedeReprocesar || puedeResolver) && (
+                        <td className="py-2 text-center">
+                          {puedeReprocesar && estado === 'DLQ' && (
+                            <button onClick={() => handleAccion('REPROCESAR_DLQ', id)} className="flex items-center gap-1 mx-auto text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded hover:bg-blue-200">
+                              <Play size={12} /> Reprocesar DLQ
+                            </button>
+                          )}
+                          {puedeResolver && estado === 'CONFLICTO' && (
+                            <div className="flex justify-center gap-1">
+                              <button onClick={() => handleAccion('RESOLVER_CONFLICTO_ORACLE', id)} className="text-xs bg-yellow-100 text-yellow-700 px-2 py-1 rounded hover:bg-yellow-200">
+                                Gana Oracle
+                              </button>
+                              <button onClick={() => handleAccion('RESOLVER_CONFLICTO_MYSQL', id)} className="text-xs bg-yellow-100 text-yellow-700 px-2 py-1 rounded hover:bg-yellow-200 ml-2">
+                                Gana MySQL
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

@@ -13,6 +13,7 @@ const getIndicadores = async (req, res) => {
     let retraso = 0;
     let ultimaReconciliacion = null;
     let tablaConMasErrores = 'N/A';
+    let jobsActivos = 0;
 
     try {
         //Probar conexion a Oracle y contar registros pendientes
@@ -23,7 +24,16 @@ const getIndicadores = async (req, res) => {
                 `SELECT COUNT(*) AS total FROM rutasur.bitacora_replicacion WHERE estado_replicacion = 'PENDIENTE'`
             );
             pendOracle = resultOra.rows[0].TOTAL ?? resultOra.rows[0].total ?? 0;
-            
+
+            //Jobs activos en Oracle
+            try {
+                const resultJobs = await conexOracle.execute(
+                    `SELECT COUNT(*) AS total FROM dba_scheduler_jobs WHERE enabled = 'TRUE' AND job_name LIKE 'JOB_REPL%'`
+                );
+                jobsActivos = resultJobs.rows[0].TOTAL || 0;
+            } catch (e) {
+                console.error("No se pueden consultar los jobs de Oracle: ", e.message);
+            }
             //Eventos en conflicto
             const resultConfOra = await conexOracle.execute(
                 `SELECT COUNT(*) AS total FROM rutasur.bitacora_replicacion WHERE estado_replicacion = 'CONFLICTO'`
@@ -74,6 +84,10 @@ const getIndicadores = async (req, res) => {
             );
             dlq += rowsDlq[0].total;
 
+            //Retraso
+            const [rowsLag] = await conexMysql.execute(`SELECT TIMESTAMPDIFF(SECOND, MIN(fecha_hora_utc), UTC_TIMESTAMP()) AS lag FROM bitacora_replicacion WHERE estado_replicacion = 'PENDIENTE'`);
+            retraso = rowsLag[0].lag || 0;
+
             //Tabla con mas errores
             const [rowsTablaErr] = await conexMysql.execute(
                 `SELECT tabla_afectada, COUNT(*) AS total
@@ -89,7 +103,7 @@ const getIndicadores = async (req, res) => {
             }
 
             //Ultima reconciliacion
-            const [rowsUltima]  = await conexMysql.execute(
+            const [rowsUltima] = await conexMysql.execute(
                 `SELECT MAX(fecha_aplicacion) AS ultima
                 FROM bitacora_replicacion
                 WHERE estado_replicacion = 'APLICADO'`
@@ -98,7 +112,7 @@ const getIndicadores = async (req, res) => {
             if (ultimaMysql) {
                 const diff = (new Date() - new Date(ultimaMysql)) / 1000;
                 if (diff > retraso) retraso = diff;
-                if (!ultimaReconciliacion || new Date(ultimaMysql) > new Date(ultimaReconciliacion)){
+                if (!ultimaReconciliacion || new Date(ultimaMysql) > new Date(ultimaReconciliacion)) {
                     ultimaReconciliacion = ultimaMysql;
                 }
             }
@@ -108,13 +122,12 @@ const getIndicadores = async (req, res) => {
         }
 
         //Calcular Jobs activos
-        const jobsActivos = 4;
         res.json({
             conexionOracle: statusOracle,
             conexionMysql: statusMysql,
             pendientesOracle: pendOracle,
             pendientesMysql: pendMysql,
-            retraso: retraso.toFixed(1),
+            retraso: retraso,
             conflictos: conflictos,
             dlq: dlq,
             jobsActivos: jobsActivos,
@@ -183,62 +196,93 @@ const getEventos = async (req, res) => {
 
 //Comando de resolucion (Conflicto o DLQ)
 const enviarComando = async (req, res) => {
-    const { accion, id_evento, parametros } = req.body;
+    const { accion, id_evento } = req.body;
     let conexMysql = null;
+    let conexOra = null;
     try {
         conexMysql = await getMySQLConnection();
         if (accion === 'REPROCESAR_DLQ') {
-            //El evento vuelve a ser PENDIENTE para que el job lo procese nuevamente
-            const query = `UPDATE bitacora_replicacion 
-            SET estado_replicacion = 'PENDIENTE',
-            intentos_replicacion = 0,
-            mensaje_error = NULL,
-            proximo_intento = NULL
-            WHERE id_evento = ? AND estado_replicacion = 'DLQ'
-            `;
-            const [result] = await conexMysql.execute(query, [id_evento]);
-            if (result.affectedRows === 0) {
-                res.status(404).json({ success: false, message: 'Evento no encontrado o no esta en DLQ' });
+            //MySQL
+            try {
+                conexMysql = await getMySQLConnection();
+                //Verificar si existe en DLQ de Mysql
+                const [rows] = await conexMysql.execute(`SELECT id_evento FROM bitacora_replicacion WHERE id_evento = ? AND estado_replicacion = 'DLQ'`, [id_evento]);
+                if (rows.length > 0) {
+                    //Se maneja el procedimiento
+                    try {
+                        await conexMysql.execute(`CALL dashboard.prc_reprocesar_dlq_mysql(?)`, [id_evento]);
+                    } catch (procError) {
+                        await conexMysql.execute(`UPDATE bitacora_replicacion SET estado_replicacion = 'PENDIENTE', intentos_replicacion = 0, mensaje_error = NULL, proximo_intento = NULL WHERE id_evento = ? AND estado_replicacion = 'DLQ`, [id_evento]);
+                    }
+                    return res.json({ success: true, message: `Evento ${id_evento} reprocesado desde DLQ (MySQL).` });
+                }
+            } catch (e) {
+                console.error("Error intentando reprocesar en MySQL: ", e.message);
             }
-            res.json({ success: true, message: `Evento ${id_evento} re-procesado desde DLQ` });
-        }
-        else if (accion === 'RESOLVER_CONFLICTO_ORACLE') {
-            //Colocar el evento en PENDIENTE con Oracle
-            const query = `UPDATE bitacora_replicacion 
-            SET estado_replicacion = 'PENDIENTE',
-            mensaje_error = 'Conflicto resuelto manualmente ORACLE'
-            WHERE id_evento = ? AND estado_replicacion = 'CONFLICTO'
-            `;
-            const [result] = await conexMysql.execute(query, [id_evento]);
-            if (result.affectedRows === 0) {
-                res.status(404).json({ success: false, message: 'Conflicto no encontrado' });
+            finally{
+                if (conexMysql) {
+                    await conexMysql.end();
+                    conexMysql = null;
+                }
             }
-            res.json({ success: true, message: `Conflicto ${id_evento} resuelto manualmente. Se aplicara la version de Oracle` });
-        }
-        else if (accion === 'RESOLVER_CONFLICTO_MYSQL') {
-            //Colocar el evento en PENDIENTE con MySQL
-            const query = `UPDATE bitacora_replicacion 
-            SET estado_replicacion = 'PENDIENTE',
-            mensaje_error = 'Conflicto resuelto manualmente MySQL'
-            WHERE id_evento = ? AND estado_replicacion = 'CONFLICTO'
-            `;
-            const [result] = await conexMysql.execute(query, [id_evento]);
-            if (result.affectedRows === 0) {
-                res.status(404).json({ success: false, message: 'Conflicto no encontrado' });
+            //Oracle
+            try {
+                conexOra = await getOracleConnection();
+                //Verificar si existe en DLQ de Mysql
+                const result = await conexOra.execute(`SELECT id_evento FROM rutasur.bitacora_replicacion WHERE id_evento = :id AND estado_replicacion = 'DLQ'`, {id: id_evento});
+                if (result.rows.length > 0) {
+                    try {
+                        await conexOra.execute(`BEGIN rutasur.prc_reprocesar_dlq(:id); END;`,{ id: id_evento}, { autoCommit: true });
+                        return res.json({ success: true, message: `Evento ${id_evento} reprocesado desde DLQ (Oracle).` });
+                    } catch (procErr) {
+                        //Capturar ORA-20201
+                        if(procErr.message && procErr.message.includes('ORA-20201')){
+                            return res.status(404).json({ success: false, message: 'El evento no esta en DLQ (Oracle).'});
+                        }
+                        throw procErr;                        
+                    }
+                }
+            } catch (e) {
+                console.error("Error intentando reprocesar en Oracle: ", e.message);
             }
-            res.json({ success: true, message: `Conflicto ${id_evento} resuelto manualmente. Se aplicara la version de MySQL` });
+            finally{
+                if (conexOra) {
+                    await conexOra.close();
+                    conexOra = null;
+                }
+            }
+            return res.status(404).json({ success: false, message: 'El evento no encontrado en ningun motor.'});
         }
-        else {
-            res.status(400).json({ success: false, message: 'Accion no valida' });
+        if (accion === 'RESOLVER_CONFLICTO_ORACLE' || accion === 'RESOLVER_CONFLICTO_MYSQL') {
+            //Colocar el evento en PENDIENTE
+            conexMysql = await getMySQLConnection();
+            const nuevoEstado = accion === 'RESOLVER_CONFLICTO_ORACLE' ? 'PENDIENTE' : 'DESCARTADO';
+            const mensaje = accion === 'RESOLVER_CONFLICTO_ORACLE'
+                ? 'Resuelto manualmente: Gana Oracle'
+                : 'Resuelto manualmente: Gana MySQL';
+
+            const query = `UPDATE bitacora_replicacion 
+            SET estado_replicacion = ?, mensaje_error = ?
+                WHERE id_evento = ? AND estado_replicacion = 'CONFLICTO'
+            `;
+            const [result] = await conexMysql.execute(query, [nuevoEstado, mensaje, id_evento]);
+            if (result.affectedRows === 0) {
+                return res.status(404).json({ success: false, message: 'Conflicto no encontrado en MySQL.' });
+            }
+            return res.json({ success: true, message: `Conflicto ${id_evento} resuelto. ${nuevoEstado === 'PENDIENTE' ? 'Se aplicará versión de Oracle.' : 'Se mantiene versión de MySQL.'}`});
         }
+        return res.status(400).json({ success: false, message: 'Accion no valida' });
     }
     catch (error) {
         console.error("Error al enviar comando: ", error);
-        res.status(500).json({ success: false, error: error.message });
+        return res.status(500).json({ success: false, error: error.message });
     }
     finally {
         if (conexMysql) await conexMysql.end();
+        if (conexOra) await conexOra.close();
     }
 };
+
+
 
 module.exports = { getIndicadores, getEventos, enviarComando };

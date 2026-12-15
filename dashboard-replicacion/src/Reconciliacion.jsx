@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { RefreshCw, CheckCircle, XCircle, Clock, Download } from 'lucide-react';
 import { fetchHistorialReconciliacion, iniciarReconciliacion } from './services/api';
 import { tienePermiso } from './utils/permisos';
+import { exportarCSV } from './utils/exportCsv';
 
 //Datos simulados
 const historialRespaldo = [
@@ -65,6 +66,25 @@ export default function Reconciliacion({ rol }) {
         finally {
             setEjecutando(false);
         }
+    };
+
+    const handleExportarLog = () => {
+        if (!historial || historial.length === 0) {
+            alert('No hay historial para exportar');
+            return;
+        }
+        const datos = historial.map(item => ({
+            ID: item.id_reconciliacion,
+            Inicio: item.fecha_inicio,
+            Fin: item.fecha_fin,
+            Estado: item.estado,
+            Tablas_revisadas: item.tablas_revisadas,
+            Discrepancias: item.discrepancias_encontradas,
+            Resueltas: item.discrepancias_resueltas,
+            Iniciado_Por: item.iniciado_por
+        }));
+        const fecha = new Date().toISOString().split('T')[0];
+        exportarCSV(datos, `historial_reconciliacion_${fecha}.csv`);
     };
 
     if (cargando) {
@@ -160,7 +180,7 @@ export default function Reconciliacion({ rol }) {
                     <h3 className="font-semibold text-gray-700">
                         Historial de Reconciliaciones
                     </h3>
-                    <button className="flex items-center gap-2 text-sm text-gray-600 hover:text-blue-600 font-medium">
+                    <button onClick={handleExportarLog} className="flex items-center gap-2 text-sm text-gray-600 hover:text-blue-600 font-medium">
                         <Download size={16} /> Exportar Log
                     </button>
                 </div>

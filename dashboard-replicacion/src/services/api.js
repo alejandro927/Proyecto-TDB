@@ -32,7 +32,7 @@ export const fetchEventos = async () => {
 export const enviarComando = async (accion, idEvento, parametros = {}) => {
     return await peticionFetch('/comando', {
         method: 'POST',
-        body: JSON.stringfy({
+        body: JSON.stringify({
             accion: accion,
             id_evento: idEvento,
             parametros: parametros
@@ -56,7 +56,7 @@ export const fetchDetalleConflictos = async (idEvento) => {
 export const resolverConflicto = async (idEvento, ganador, datosEditados = null) => {
     return await peticionFetch('/conflictos/resolver', {
         method: 'POST',
-        body: JSON.stringfy({
+        body: JSON.stringify({
             id_evento: idEvento,
             ganador: ganador,
             datos_editados: datosEditados
