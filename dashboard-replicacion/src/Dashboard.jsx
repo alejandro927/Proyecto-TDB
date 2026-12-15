@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  BarChart, Bar
+  BarChart, Bar, PieChart, Pie, Cell
 } from 'recharts';
 import { fetchIndicadores, fetchEventos, enviarComando } from './services/api';
 import { exportarCSV, exportarJSON } from './utils/exportCsv';
@@ -33,7 +33,7 @@ export default function Dashboard({ rol }) {
         const data = await fetchIndicadores();
         setIndicadores(data);
       } catch (e) {
-        console.error('Error indicadores: ',e);
+        console.error('Error indicadores: ', e);
       }
       finally {
         setCargando(false);
@@ -41,7 +41,7 @@ export default function Dashboard({ rol }) {
     };
     cargarIndicadores();
     const interval = setInterval(cargarIndicadores, 10000);
-    return() => clearInterval(interval);
+    return () => clearInterval(interval);
   }, []);
 
   //Eventos se recargan cuando cambian filtros
@@ -55,7 +55,7 @@ export default function Dashboard({ rol }) {
         });
         setEventos(Array.isArray(data) ? data : []);
       } catch (e) {
-        console.error('Error eventos: ',e);
+        console.error('Error eventos: ', e);
       }
     };
 
@@ -144,6 +144,27 @@ export default function Dashboard({ rol }) {
 
   }
 
+  const dataConflictosTipo = useMemo(() => {
+    return indicadores?.conflictosPorTipo || [];
+  }, [indicadores]);
+
+  const dataUltSinc = useMemo(() => {
+    return (indicadores?.ultimaSincronizacionPorTabla || [])
+      .slice(0, 10)
+      .map((item) => {
+        const min = item.ultima
+          ? Math.round((Date.now() - new Date(item.ultima).getTime()) / 60000)
+          : 0;
+        return {
+          tabla: item.tabla,
+          direccion: item.direccion,
+          minutos: min
+        };
+      });
+  }, [indicadores]);
+
+  const COLORS_CONF = ['#ef4444', '#f59e0b', '#3b82f6', '#10b981', '#8b5cf6', '#ec4899'];
+
   if (cargando) {
     return (
       <div className="p-10 text-center font-bold text-xl"> Cargando datos del dashboard... </div>
@@ -164,18 +185,27 @@ export default function Dashboard({ rol }) {
         <CardIcon icon={<ArrowRightLeft className="text-indigo-500" />} title="Pendientes M->O" value={indicadores?.pendientesMysql} />
         <CardIcon icon={<AlertTriangle className="text-red-500" />} title="Conflictos" value={indicadores?.conflictos} />
         <CardIcon icon={<Database className="text-orange-500" />} title="Tamaño DLQ" value={indicadores?.dlq} />
-        <CardIcon icon={<CheckCircle className="text-green-500" />} title="Última Reconciliación" value={indicadores?.ultimaReconciliacion && indicadores.ultimaReconciliacion !== 'N/A' ? new Date(indicadores.ultimaReconciliacion).toLocaleString('es-HN', {timeZone: 'America/Tegucigalpa'}) : 'N/A'} />
+        <CardIcon icon={<CheckCircle className="text-green-500" />} title="Última Reconciliación" value={indicadores?.ultimaReconciliacion && indicadores.ultimaReconciliacion !== 'N/A' ? new Date(indicadores.ultimaReconciliacion).toLocaleString('es-HN', { timeZone: 'America/Tegucigalpa' }) : 'Sin Eventos Aplicados'} />
         <CardIcon icon={<AlertTriangle className="text-yellow-500" />} title="Tabla c/ más errores" value={indicadores?.tablaConMasErrores || 'N/A'} />
+        <CardIcon icon={<CheckCircle className="text-green-500" />} title="% Replicación Exitosa" value={`${indicadores?.porcentajeExito ?? 0}%`} />
+        <CardIcon icon={<Clock className="text-blue-500" />} title="Tiempo Prom. Replicación" value={`${indicadores?.tiempoPromedio ?? 0} seg`} />
+        <CardIcon icon={<Activity className="text-purple-500" />} title="Última Ejecución Job" value={indicadores?.jobsUltimaEjecucion ? new Date(indicadores.jobsUltimaEjecucion).toLocaleString('es-HN', { timeZone: 'America/Tegucigalpa' }) : 'Sin Datos'} />
+        <CardIcon icon={<AlertTriangle className="text-red-500" />} title="Última Reconciliación" value={indicadores?.ultimaReconciliacionResultado || 'N/A'} />
       </div>
 
       {/* GRAFICAS */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        {/* Grafica 1: Eventos por minuto */}
+
+        {/* Gráfica 1 */}
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
           <h3 className="font-semibold text-gray-700 mb-4">Eventos Procesados por Minuto</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={dataEventosTiempo}>
+              <LineChart data={
+                (indicadores?.eventosPorMinuto && indicadores.eventosPorMinuto.length > 0)
+                  ? indicadores.eventosPorMinuto
+                  : [{ hora: '--', eventos: 0, errores: 0 }]
+              }>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="hora" />
                 <YAxis />
@@ -187,12 +217,12 @@ export default function Dashboard({ rol }) {
           </div>
         </div>
 
-        {/* Pendientes por direccion */}
+        {/* Gráfica 2 */}
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
           <h3 className="font-semibold text-gray-700 mb-4">Pendientes por Dirección</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={dataPendientes}>
+              <BarChart data={dataPendientes.length > 0 ? dataPendientes : [{ direccion: '--', pendientes: 0 }]}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="direccion" />
                 <YAxis />
@@ -202,10 +232,64 @@ export default function Dashboard({ rol }) {
             </ResponsiveContainer>
           </div>
         </div>
+
+        {/* Gráfica 3 */}
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+          <h3 className="font-semibold text-gray-700 mb-4">Conflictos por Tipo</h3>
+          <div className="h-64">
+            {dataConflictosTipo && dataConflictosTipo.length > 0 && dataConflictosTipo.some(d => d.total > 0) ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={dataConflictosTipo}
+                    dataKey="total"
+                    nameKey="tipo"
+                    cx="50%"
+                    cy="50%"
+                    outerRadius={80}
+                    label={({ tipo, total }) => `${tipo}: ${total}`}
+                  >
+                    {dataConflictosTipo.map((entry, idx) => (
+                      <Cell key={idx} fill={COLORS_CONF[idx % COLORS_CONF.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full flex items-center justify-center text-gray-400 italic">
+                Sin conflictos pendientes
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Gráfica 4 */}
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+          <h3 className="font-semibold text-gray-700 mb-4">Última Sincronización por Tabla (minutos hace)</h3>
+          <div className="h-64">
+            {(dataUltSinc && dataUltSinc.length > 0) ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={dataUltSinc}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="tabla" angle={-30} textAnchor="end" height={70} interval={0} />
+                  <YAxis />
+                  <Tooltip />
+                  <Bar dataKey="minutos" fill="#10b981" />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full flex items-center justify-center text-gray-400 italic">
+                Sin eventos aplicados aún
+              </div>
+            )}
+          </div>
+        </div>
+
       </div>
 
       {/* TABLA DE EVENTOS */}
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+      < div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100" >
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-4">
           <h3 className="font-semibold text-gray-700">Últimos Eventos Procesados</h3>
           <div className="flex gap-2">
@@ -225,53 +309,55 @@ export default function Dashboard({ rol }) {
           </div>
         </div>
         {/* Panel de filtros */}
-        {mostrarFiltros && (
-          <div className="bg-gray-50 border border-gray-200 p-4 rounded-lg mb-4 flex flex-wrap gap-4 items-end">
-            <div>
-              <label className="block text-xs font-semibold text-gray-500 mb-1">Tabla</label>
-              <input
-                type="text"
-                placeholder="Ej. clientes_flota"
-                value={filtroTabla}
-                onChange={(e) => setFiltroTabla(e.target.value)}
-                className="border border-gray-300 rounded px-3 py-1 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-              />
+        {
+          mostrarFiltros && (
+            <div className="bg-gray-50 border border-gray-200 p-4 rounded-lg mb-4 flex flex-wrap gap-4 items-end">
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Tabla</label>
+                <input
+                  type="text"
+                  placeholder="Ej. clientes_flota"
+                  value={filtroTabla}
+                  onChange={(e) => setFiltroTabla(e.target.value)}
+                  className="border border-gray-300 rounded px-3 py-1 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Estado</label>
+                <select
+                  value={filtroEstado}
+                  onChange={(e) => setFiltroEstado(e.target.value)}
+                  className="border border-gray-300 rounded px-3 py-1 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                >
+                  <option value="">Todos</option>
+                  <option value="PENDIENTE">PENDIENTE</option>
+                  <option value="APLICADO">APLICADO</option>
+                  <option value="CONFLICTO">CONFLICTO</option>
+                  <option value="DLQ">DLQ</option>
+                  <option value="ERROR">ERROR</option>
+                  <option value="DESCARTADO">DESCARTADO</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Origen</label>
+                <select value={filtroOrigen} onChange={(e) => setFiltroOrigen(e.target.value)} className="border border-gray-300 rounded px-3 py-1 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                >
+                  <option value="">Todos</option>
+                  <option value="ORACLE">ORACLE</option>
+                  <option value="MYSQL">MYSQL</option>
+                </select>
+              </div>
+              <button
+                onClick={limpiarFiltros}
+                className="flex items-center gap-1 text-xs font-semibold text-red-500 hover:text-red-700 px-2 py-1">
+                <X size={14} /> Limpiar filtros
+              </button>
+              <span className="text-xs text-gray-500 ml-auto font-medium">
+                Mostrando {eventos.length} eventos
+              </span>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-500 mb-1">Estado</label>
-              <select
-                value={filtroEstado}
-                onChange={(e) => setFiltroEstado(e.target.value)}
-                className="border border-gray-300 rounded px-3 py-1 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-              >
-                <option value="">Todos</option>
-                <option value="PENDIENTE">PENDIENTE</option>
-                <option value="APLICADO">APLICADO</option>
-                <option value="CONFLICTO">CONFLICTO</option>
-                <option value="DLQ">DLQ</option>
-                <option value="ERROR">ERROR</option>
-                <option value="DESCARTADO">DESCARTADO</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-500 mb-1">Origen</label>
-              <select value={filtroOrigen} onChange={(e) => setFiltroOrigen(e.target.value)} className="border border-gray-300 rounded px-3 py-1 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-              >
-                <option value="">Todos</option>
-                <option value="ORACLE">ORACLE</option>
-                <option value="MYSQL">MYSQL</option>
-              </select>
-            </div>
-            <button
-              onClick={limpiarFiltros}
-              className="flex items-center gap-1 text-xs font-semibold text-red-500 hover:text-red-700 px-2 py-1">
-              <X size={14} /> Limpiar filtros
-            </button>
-            <span className="text-xs text-gray-500 ml-auto font-medium">
-              Mostrando {eventos.length} eventos
-            </span>
-          </div>
-        )}
+          )
+        }
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
@@ -346,8 +432,8 @@ export default function Dashboard({ rol }) {
             </tbody>
           </table>
         </div>
-      </div>
-    </div>
+      </div >
+    </div >
   );
 }
 

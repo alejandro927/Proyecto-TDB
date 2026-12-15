@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useActionState } from 'react';
 import { AlertTriangle, CheckCircle, ArrowLeftRight, XCircle, RefreshCw } from 'lucide-react';
 import { maskJSONData } from './utils/masking';
 import { fetchConflictos, resolverConflicto } from './services/api';
@@ -31,31 +31,47 @@ export default function Conflictos({ rol }) {
         setError(null);
         try {
             const data = await fetchConflictos();
-            setConflictos(data);
+            console.log('[Conflictos] Datos recibidos:', data);
+            if (Array.isArray(data)) {
+                setConflictos(data);
+            } else {
+                console.warn('[Conflictos] Respuesta no es array:', data);
+                setConflictos([]);
+            }
         } catch (err) {
-            console.warn("Backend no disponible o ruta no implementada. Usando datos de respaldo.", err);
-            setConflictos(conflictosRespaldo);
-            setError("No se pudo conectar al servidor. Mostrando datos de prueba");
-        }
-        finally {
+            console.error('[Conflictos] Error:', err);
+            setConflictos([]);
+            setError(`Error al cargar conflictos: ${err.message}`);
+        } finally {
             setCargando(false);
         }
     };
-
+    const [autoRefresh, setAutoRefresh] = useState(true);
     useEffect(() => {
         cargarConflictos();
-    }, []);
+        if (!autoRefresh) return;
+        const interval = setInterval(cargarConflictos, 10000);
+        return () => clearInterval(interval);
+    }, [autoRefresh]);
+
+    const handleSelectConflicto = (conflicto) => {
+        setConflictoSelect(conflicto);
+        setAutoRefresh(false); // pausar auto-refresh
+    };
+    const handleVolver = () => {
+        setConflictoSelect(null);
+        setAutoRefresh(true); // reanudar auto-refresh
+    };
 
     //Funcion para iniciar la resolucion
     const handleResolver = async (idEvent, ganador, datosManuales = null) => {
         if (!puedeResolver) return;
         try {
-            await resolverConflicto(idEvent, ganador, datosManuales);
-            alert(`Conflicto ${idEvent} resuelto, Ganador: ${ganador}`);
-
-            //Recargar la lista para que el conflicto desaparezca
+            const res = await resolverConflicto(idEvent, ganador, datosManuales);
+            alert(res.message || `Conflicto ${idEvent} resuelto, Ganador: ${ganador}`);
             setConflictoSelect(null);
             setModoEdit(false);
+            setAutoRefresh(true); // reanudar auto-refresh
             cargarConflictos();
         } catch (err) {
             alert(`Error al resolver: ${err.message}`);
@@ -107,6 +123,7 @@ export default function Conflictos({ rol }) {
                                     <th className="px-4 py-3">ID Evento</th>
                                     <th className="px-4 py-3">Tabla Afectada</th>
                                     <th className="px-4 py-3">Fecha/Hora UTC</th>
+                                    <th className="px-4 py-3">Motor</th>
                                     <th className="px-4 py-3">Accion</th>
                                 </tr>
                             </thead>
@@ -116,8 +133,14 @@ export default function Conflictos({ rol }) {
                                         <td className="px-4 py-3 font-mono text-xs">{conflicto.id_evento}</td>
                                         <td className="px-4 py-3 font-semibold text-xs">{conflicto.tabla_afectada}</td>
                                         <td className="px-4 py-3">{new Date(conflicto.fecha_hora_utc).toLocaleString()}</td>
+                                        <td className="px-4 py-3"><span className={`px-2 py-1 rounded text-xs font-bold ${conflicto.motor === 'ORACLE' ? 'bg-indigo-100 text-indigo-700' : 'bg-orange-100 text-orange-700'}`}>
+                                            {conflicto.motor}
+                                        </span></td>
                                         <td className="px-4 py-3 text-center">
-                                            <button className="bg-blue-600 text-white px-3 py-1 text-xs font-bold hover:bg-blue-700 flex items-center gap-1 mx-auto" onClick={() => setConflictoSelect(conflicto)}>
+                                            <button
+                                                onClick={() => handleSelectConflicto(conflicto)}
+                                                className="bg-blue-600 text-white px-3 py-1 text-xs font-bold hover:bg-blue-700 flex items-center gap-1 mx-auto"
+                                            >
                                                 <ArrowLeftRight size={14} /> Ver Detalle
                                             </button>
                                         </td>
@@ -137,7 +160,7 @@ export default function Conflictos({ rol }) {
                             <h2 className="text-xl font-bold text-gray-800"> Conflicto en: {conflictoSelect.tabla_afectada}</h2>
                             <p className="text-sm text-gray-500 font-mono">ID: {conflictoSelect.id_evento}</p>
                         </div>
-                        <button onClick={() => setConflictoSelect(null)} className="text-gray-500 hover:text-gray-800 text-sm font-semibold"> &larr;Volver a la lista
+                        <button onClick={() => handleVolver()} className="text-gray-500 hover:text-gray-800 text-sm font-semibold"> &larr;Volver a la lista
                         </button>
                     </div>
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -234,7 +257,7 @@ export default function Conflictos({ rol }) {
                                     Cancelar
                                 </button>
                                 <button
-                                    onClick={() => handleResolver(conflictoSelect.id_evento, 'MANUAL')}
+                                    onClick={() => handleResolver(conflictoSelect.id_evento, 'MANUAL', datosEdit)}
                                     className="px-4 py-2 text-sm font-bold text-white bg-green-600 hover:bg-green-700 rounded-lg flex items-center gap-2"
                                 >
                                     <CheckCircle size={16} /> Guardar Resolucion Manual

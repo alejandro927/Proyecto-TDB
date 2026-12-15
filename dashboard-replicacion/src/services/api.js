@@ -59,7 +59,7 @@ export const fetchDetalleConflictos = async (idEvento) => {
 
 //Resolver conflicto manualmente
 export const resolverConflicto = async (idEvento, ganador, datosEditados = null) => {
-    return await peticionFetch('/conflictos/resolver', {
+    const data = await peticionFetch('/conflictos/resolver', {
         method: 'POST',
         body: JSON.stringify({
             id_evento: idEvento,
@@ -67,6 +67,10 @@ export const resolverConflicto = async (idEvento, ganador, datosEditados = null)
             datos_editados: datosEditados
         })
     });
+    if (data && data.success === false) {
+        throw new Error(data.message || 'Error al resolver conflicto');
+    }
+    return data;
 };
 
 //DLQ
