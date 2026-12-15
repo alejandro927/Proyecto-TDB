@@ -1,16 +1,20 @@
 -- =====================================================================
--- 13_dashboard_dlq.sql  -  RutaSur (Oracle)
--- Botón "Reprocesar" de la DLQ para el dashboard.
--- DASHBOARD no recibe UPDATE: solo puede ejecutar estos procedimientos,
--- que únicamente devuelven a PENDIENTE un evento que esté en DLQ.
---   Parte 1 (como RUTASUR):    eventos de Oracle (envío)
---   Parte 2 (como REPLICADOR): eventos de MySQL (recepción), por el link
+-- 13_dashboard_rutasur.sql  -  RutaSur (Oracle)
+-- Lectura de las tablas de control y botón "Reprocesar" de la DLQ de
+-- Oracle (eventos de envío) para el dashboard.
+-- DASHBOARD no recibe UPDATE: solo lee estas tablas y ejecuta este
+-- procedimiento, que únicamente devuelve a PENDIENTE un evento que esté en DLQ.
+-- Ejecutar como RUTASUR.
 -- =====================================================================
 SET DEFINE OFF
 
--- ---------------------------------------------------------------------
--- Parte 1. Como RUTASUR
--- ---------------------------------------------------------------------
+-- Lectura para el dashboard
+GRANT SELECT ON bitacora_replicacion TO dashboard;
+GRANT SELECT ON eventos_aplicados TO dashboard;
+GRANT SELECT ON parametros_replicacion TO dashboard;
+GRANT SELECT ON log_replicacion TO dashboard;
+GRANT SELECT ON mapeo_replicacion TO dashboard;
+
 CREATE OR REPLACE PROCEDURE prc_reprocesar_dlq(p_id_evento IN VARCHAR2) AS
 BEGIN
   UPDATE bitacora_replicacion

@@ -1,8 +1,11 @@
--- 13b_dashboard_dlq_replicador.sql  -  ejecutar como REPLICADOR
+-- =====================================================================
+-- 13_dashboard_replicador.sql  -  RutaSur (Oracle)
+-- Botón "Reprocesar" de la DLQ de MySQL (eventos de recepción) para el
+-- dashboard. Ejecutar como REPLICADOR.
+-- =====================================================================
 SET DEFINE OFF
 
 -- ---------------------------------------------------------------------
--- Parte 2. Como REPLICADOR (dueño del link)
 -- Primero se confirma en MySQL y después se escribe el log en Oracle:
 -- el gateway no deja modificar las dos bases en la misma transacción.
 -- ---------------------------------------------------------------------

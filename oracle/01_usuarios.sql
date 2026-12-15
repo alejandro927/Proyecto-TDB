@@ -3,7 +3,7 @@
 -- Ejecutar UNA vez conectado como SYSTEM a la PDB:
 --   sqlplus system@localhost:1521/FREEPDB1
 -- Las contraseñas reales NO se guardan en el repositorio:
--- reemplazar <CLAVE_RUTASUR> y <CLAVE_REPLICADOR> al ejecutar.
+-- reemplazar <CLAVE_RUTASUR>, <CLAVE_REPLICADOR> y <CLAVE_DASHBOARD> al ejecutar.
 -- =====================================================================
 
 -- Dueño del esquema: tablas, triggers, paquetes y jobs de RutaSur
@@ -23,6 +23,11 @@ CREATE USER replicador IDENTIFIED BY "<CLAVE_REPLICADOR>";
 GRANT CREATE SESSION, CREATE JOB, CREATE DATABASE LINK, CREATE PROCEDURE
   TO replicador;
 
+-- Usuario del dashboard: solo lectura y los procedimientos de reprocesar la DLQ.
+-- Sus permisos los otorgan RUTASUR y REPLICADOR en los scripts 13.
+CREATE USER dashboard IDENTIFIED BY "<CLAVE_DASHBOARD>";
+GRANT CREATE SESSION TO dashboard;
+
 -- Verificación
 SELECT username, account_status FROM dba_users
- WHERE username IN ('RUTASUR','REPLICADOR');
+ WHERE username IN ('RUTASUR','REPLICADOR','DASHBOARD');
