@@ -7,6 +7,9 @@ create or replace package PKG_TRANSFORMACION as
 	-- Diferencia horaria
 	v_offset_horas NUMBER;
 
+	-- Procedimiento de inicializacion de parametros
+	PROCEDURE cargar_parametros;
+
 	-- Constantes de dominio
 	c_tipo_documento CONSTANT VARCHAR2(30) := 'TIPO_DOCUMENTO';
 	c_tipo_sucursal CONSTANT VARCHAR2(30) := 'TIPO_SUCURSAL';

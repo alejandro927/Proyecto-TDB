@@ -13,6 +13,7 @@ const peticionFetch = async (endpoint, opciones = {}) => {
             const errorData = await res.json().catch(() => ({}));
             throw new Error(errorData.error || errorData.message || `Error ${res.status}`);
         }
+        return await res.json();
     } catch (error) {
         console.error(`Error en peticion a ${endpoint}: `, error);
         throw error;
@@ -31,9 +32,9 @@ export const fetchEventos = async () => {
 export const enviarComando = async (accion, idEvento, parametros = {}) => {
     return await peticionFetch('/comando', {
         method: 'POST',
-        body: JSON.stringfy({ 
-            accion: accion, 
-            id_evento:idEvento,
+        body: JSON.stringfy({
+            accion: accion,
+            id_evento: idEvento,
             parametros: parametros
         })
     });
@@ -55,8 +56,8 @@ export const fetchDetalleConflictos = async (idEvento) => {
 export const resolverConflicto = async (idEvento, ganador, datosEditados = null) => {
     return await peticionFetch('/conflictos/resolver', {
         method: 'POST',
-        body: JSON.stringfy({  
-            id_evento:idEvento,
+        body: JSON.stringfy({
+            id_evento: idEvento,
             ganador: ganador,
             datos_editados: datosEditados
         })
@@ -66,12 +67,12 @@ export const resolverConflicto = async (idEvento, ganador, datosEditados = null)
 //DLQ
 
 //Obtener los eventos de DLQ
-export const fetchDLQ = async() => {
+export const fetchDLQ = async () => {
     return await peticionFetch('/dlq');
 };
 
 //Obtener evento especifico de DLQ
-export const reprocesarDLQ = async(idEvento) => {
+export const reprocesarDLQ = async (idEvento) => {
     return await enviarComando('REPROCESAR_DLQ', idEvento);
 };
 

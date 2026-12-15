@@ -42,18 +42,32 @@ export default function Dashboard({ rol }) {
 
   // Función para cargar los datos
   const cargarDatos = async () => {
-    try {
-      const [dataInd, dataEv] = await Promise.all([fetchIndicadores(), fetchEventos()]);
-      setIndicadores(dataInd);
-      setEventos(dataEv);
-    } catch (error) {
-      console.error('Error al cargar datos:', error);
-    } finally {
-      setCargando(false);
+  try {
+    console.log("Iniciando cargarDatos...");
+    const resultados = await Promise.allSettled([fetchIndicadores(), fetchEventos()]);
+    
+    console.log("Resultado 0 (indicadores):", resultados[0]);
+    console.log("Resultado 1 (eventos):", resultados[1]);
+    
+    if (resultados[0].status === 'fulfilled') {
+      console.log("Valor de indicadores:", resultados[0].value);
+      setIndicadores(resultados[0].value);
+    } else {
+      console.error("Error cargando indicadores:", resultados[0].reason);
     }
-  };
-
-  // Hook useEffect con llaves bien cerradas
+    
+    if (resultados[1].status === 'fulfilled' && Array.isArray(resultados[1].value)) {
+      setEventos(resultados[1].value);
+    } else {
+      console.error("Error cargando eventos:", resultados[1].reason);
+      setEventos([]);
+    }
+  } catch (error) {
+    console.error('Error al cargar datos:', error);
+  } finally {
+    setCargando(false);
+  }
+};
   useEffect(() => {
     cargarDatos();
     const interval = setInterval(cargarDatos, 10000);
@@ -61,7 +75,7 @@ export default function Dashboard({ rol }) {
   }, []);
 
   const handleAccion = async (accion, idEvento) => {
-    if (!puedeReprocesar && puedeResolver) return;
+    if (!puedeReprocesar && !puedeResolver) return;
     try {
       const res = await enviarComando(accion, idEvento);
       if (res.success) {
@@ -77,6 +91,7 @@ export default function Dashboard({ rol }) {
   };
 
   const eventosFiltrados = useMemo(() => {
+    if (!Array.isArray(eventos)) return [];
     return eventos.filter(ev => {
       //Normalizar los datos
       const tabla = (ev.TABLA_AFECTADA || ev.tabla_afectada || '').toLowerCase();
@@ -126,7 +141,7 @@ export default function Dashboard({ rol }) {
       <div className="p-10 text-center font-bold text-xl"> Cargando datos del dashboard... </div>
     );
   }
-
+console.log("Indicadores actuales:", indicadores);
   return (
     <div className="p-6">
 
@@ -135,14 +150,14 @@ export default function Dashboard({ rol }) {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <StatusCard title="Conexión" motor="Oracle DB" isConnected={indicadores?.conexionOracle === 'ONLINE'} />
         <StatusCard title="Conexión" motor="MySQL DB" isConnected={indicadores?.conexionMysql === 'ONLINE'} />
-        <CardIcon icon={<Clock className="text-blue-500" />} title="Retraso (Lag)" value="2.5 seg" />
-        <CardIcon icon={<Activity className="text-purple-500" />} title="Jobs Activos" value="4/4" />
+        <CardIcon icon={<Clock className="text-blue-500" />} title="Retraso (Lag)" value={`${indicadores?.retraso || 0} seg`} />
+        <CardIcon icon={<Activity className="text-purple-500" />} title="Jobs Activos" value={indicadores?.jobsActivos || '0'} />
         <CardIcon icon={<ArrowRightLeft className="text-indigo-500" />} title="Pendientes O->M" value={indicadores?.pendientesOracle} />
         <CardIcon icon={<ArrowRightLeft className="text-indigo-500" />} title="Pendientes M->O" value={indicadores?.pendientesMysql} />
         <CardIcon icon={<AlertTriangle className="text-red-500" />} title="Conflictos" value={indicadores?.conflictos} />
         <CardIcon icon={<Database className="text-orange-500" />} title="Tamaño DLQ" value={indicadores?.dlq} />
-        <CardIcon icon={<CheckCircle className="text-green-500" />} title="Última Reconciliación" value="5 minutos" />
-        <CardIcon icon={<AlertTriangle className="text-yellow-500" />} title="Tabla c/ más errores" value="factura" />
+        <CardIcon icon={<CheckCircle className="text-green-500" />} title="Última Reconciliación" value={indicadores?.ultimaReconciliacion ? new Date(indicadores.ultimaReconciliacion).toLocaleString() : 'N/A'} />
+        <CardIcon icon={<AlertTriangle className="text-yellow-500" />} title="Tabla c/ más errores" value={indicadores?.tablaConMasErrores || 'N/A'} />
       </div>
 
       {/* GRAFICAS */}
@@ -186,7 +201,7 @@ export default function Dashboard({ rol }) {
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-4">
           <h3 className="font-semibold text-gray-700">Últimos Eventos Procesados</h3>
           <div className="flex gap-2">
-            <button onClick={() => setMostrarFiltros(!mostrarFiltros)} className={`flex items-center gap-2 text-sm px-3 py-1 rounded-md border transition ${mostrarFiltros ? 'bg-blue-50 border-blue-300 text-blues-700' : 'text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
+            <button onClick={() => setMostrarFiltros(!mostrarFiltros)} className={`flex items-center gap-2 text-sm px-3 py-1 rounded-md border transition ${mostrarFiltros ? 'bg-blue-50 border-blue-300 text-blue-700' : 'text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
               <Filter size={16} /> Filtros
             </button>
             {puedeExportar && (
@@ -262,7 +277,7 @@ export default function Dashboard({ rol }) {
           <tbody>
             {eventosFiltrados.length === 0 ? (
               <tr>
-                <td colSpan={(tienePermiso(rol, 'reprocesarDLQ') || tienePermiso(rol, 'resolverConflicto')) ? 7 : 6} className="text-center py-8 text-gray-500 italic">
+                <td colSpan={(puedeReprocesar || puedeResolver) ? 7 : 6} className="text-center py-8 text-gray-500 italic">
                   No se encontraron eventos con los filtros seleccionados
                 </td>
               </tr>

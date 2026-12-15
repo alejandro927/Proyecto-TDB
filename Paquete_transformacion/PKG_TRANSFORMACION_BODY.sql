@@ -135,7 +135,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 		v_resultado NUMBER(12,2);
 	BEGIN
 		-- (monto/tasa, redondeado a 2 decimales)
-		v_resultado := CAST(ROUND(p_monto/v_tasa_cambio, 2) AS NUMBER(12,2));
+		v_resultado := ROUND(p_monto/v_tasa_cambio, 2);
 		RETURN v_resultado;
 	END moneda_oracle_to_mysql;
 
@@ -144,7 +144,7 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 		v_resultado NUMBER(12,2);
 	BEGIN
 		-- (monto*tasa, redondeado a 2 decimales)
-		v_resultado := CAST(ROUND(p_monto*v_tasa_cambio, 2) AS NUMBER(12,2));
+		v_resultado := ROUND(p_monto*v_tasa_cambio, 2);
 		RETURN v_resultado;
 	END moneda_mysql_to_oracle;
 
@@ -360,6 +360,10 @@ create or replace PACKAGE BODY PKG_TRANSFORMACION AS
 			RETURN p_valor;
 		END IF;
 	END mapear_enum;
+
+BEGIN
+	
+	cargar_parametros;
 
 END PKG_TRANSFORMACION;
 /

@@ -77,7 +77,7 @@ const ejecutarReconciliacion = async (req, res) => {
                 const resultOra = await connOra.execute(`
                     SELECT COUNT(*) AS total FROM ${tabla.oracle}
                     `);
-                    totalOra = resultOra.rows[0].TOTAL || 0;
+                    totalOra = resultOra.rows[0].TOTAL ?? resultOra.rows[0].total ?? 0;
             } catch (e) {
                 console.error(`Error al contar en Oracle en la tabla ${tabla.oracle}`, e.message);
                 discrepancias.push({
@@ -127,7 +127,7 @@ const ejecutarReconciliacion = async (req, res) => {
 
         let pendientesOra = 0;
         try {
-            const resultPend = await connOra.execute(`SELECT COUNT(*) AS total FROM bitacora_replicacion WHERE estado_replicacion = 'PENDIENTE'`);
+            const resultPend = await connOra.execute(`SELECT COUNT(*) AS total FROM rutasur.bitacora_replicacion WHERE estado_replicacion = 'PENDIENTE'`);
             pendientesOra = resultPend.rows[0].TOTAL|| 0;
         } catch (e) {
             console.error("Erro revisando registros pendientes Oracle: ", e.message);
