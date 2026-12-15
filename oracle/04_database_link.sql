@@ -37,6 +37,7 @@ A3. $ORACLE_HOME/hs/admin/initFLOTAMAX.ora  (como usuario oracle)
     HS_LANGUAGE = AMERICAN_AMERICA.AL32UTF8
     HS_NLS_NCHAR = UCS2
     HS_FDS_TRACE_LEVEL = OFF
+    HS_KEEP_REMOTE_COLUMN_SIZE = ALL
     set ODBCINI = /etc/odbc.ini
 
 A4. Agregado al final de $ORACLE_HOME/network/admin/listener.ora
