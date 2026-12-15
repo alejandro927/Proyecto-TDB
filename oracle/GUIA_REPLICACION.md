@@ -25,7 +25,7 @@ de SQL*Plus da `SP2-0306`. Para dejar varias pruebas en un mismo log:
 Subir los archivos a la VM (desde la carpeta del repo, en tu PC):
 
 ```
-scp -i <tu-llave.pem> oracle/07_*.sql oracle/09_*.sql oracle/10_*.sql oracle/11_*.sql oracle/12_*.sql azureuser@<IP-de-la-VM>:/tmp/
+scp -i <tu-llave.pem> oracle/07_*.sql oracle/09_*.sql oracle/10_*.sql oracle/11_*.sql oracle/12_*.sql oracle/13_*.sql azureuser@<IP-de-la-VM>:/tmp/
 ```
 
 | Paso | Archivo | Usuario | Qué deja hecho |
@@ -38,6 +38,7 @@ scp -i <tu-llave.pem> oracle/07_*.sql oracle/09_*.sql oracle/10_*.sql oracle/11_
 | 5 | `11_pkg_replicacion.sql` | REPLICADOR | El motor que envía y recibe |
 | 6 | Pruebas a mano | REPLICADOR / RUTASUR | Se confirma que todo funciona antes de automatizar |
 | 7 | `12_jobs_replicacion.sql` | REPLICADOR | 4 jobs cada 30 s (se crean apagados) |
+| 8 | `13_dashboard_rutasur.sql` y `13_dashboard_replicador.sql` | RUTASUR y REPLICADOR | El dashboard puede reprocesar la DLQ sin tener `UPDATE` |
 
 ---
 
@@ -283,12 +284,18 @@ DROP TABLE mapeo_replicacion PURGE;
 Transformaciones sueltas (no tocan ninguna tabla):
 
 ```sql
-SELECT pkg_replicacion.probar_conversion('vehiculo','placa','PCB1234','ORA_A_MYSQL') FROM dual;            -- PCB-1234
-SELECT pkg_replicacion.probar_conversion('modelo_vehiculo','tarifa_diaria','1240','ORA_A_MYSQL') FROM dual; -- 50
-SELECT pkg_replicacion.probar_conversion('contrato_renta','prioridad','1','ORA_A_MYSQL') FROM dual;         -- 5
-SELECT pkg_replicacion.probar_conversion('contrato_renta','fecha_inicio','2026-12-13T08:00:00','ORA_A_MYSQL') FROM dual; -- 14:00
-SELECT pkg_replicacion.probar_conversion('ubicacion_vehiculo','nivel_combustible','70','ORA_A_MYSQL') FROM dual;  -- 3/4 (+ advertencia en log)
-SELECT pkg_replicacion.probar_conversion('ubicacion_vehiculo','nivel_combustible','3/4','MYSQL_A_ORA') FROM dual; -- 75
+-- esperado: PCB-1234
+SELECT pkg_replicacion.probar_conversion('vehiculo','placa','PCB1234','ORA_A_MYSQL') FROM dual;
+-- esperado: 50
+SELECT pkg_replicacion.probar_conversion('modelo_vehiculo','tarifa_diaria','1240','ORA_A_MYSQL') FROM dual;
+-- esperado: 5
+SELECT pkg_replicacion.probar_conversion('contrato_renta','prioridad','1','ORA_A_MYSQL') FROM dual;
+-- esperado: 14:00
+SELECT pkg_replicacion.probar_conversion('contrato_renta','fecha_inicio','2026-12-13T08:00:00','ORA_A_MYSQL') FROM dual;
+-- esperado: 3/4 (+ advertencia en log)
+SELECT pkg_replicacion.probar_conversion('ubicacion_vehiculo','nivel_combustible','70','ORA_A_MYSQL') FROM dual;
+-- esperado: 75
+SELECT pkg_replicacion.probar_conversion('ubicacion_vehiculo','nivel_combustible','3/4','MYSQL_A_ORA') FROM dual;
 ```
 
 **Deshacer:** `DROP PACKAGE pkg_replicacion;` (como REPLICADOR).
@@ -479,9 +486,87 @@ a `DLQ` cuando la recepción siga corriendo.
 > subió y el siguiente id par fue 10000. Después de la demo hay que reiniciar
 > el `AUTO_INCREMENT` en MySQL (lo hace el `04` del lado de MySQL).
 
-**6.5 Conflicto concurrente:** cambiar el mismo registro en las dos bases antes
-de correr los procesos. El que llega segundo queda en `CONFLICTO` y en
-`rutasur.log_replicacion` aparece una fila `tipo = 'CONFLICTO'`.
+**6.5 Conflictos.** El motor revisa el conflicto antes de transformar. Un
+evento en `CONFLICTO` no toca la fila de destino, no se registra en
+`eventos_aplicados` y es un estado final: no se reintenta ni bloquea a los
+siguientes. En `rutasur.log_replicacion` queda una fila `ADVERTENCIA` /
+`CONFLICTO`.
+
+- **Caso 1, concurrente** (pendiente, con FlotaMax): cambiar el mismo registro
+  en las dos bases antes de correr los procesos. El que llega segundo encuentra
+  otra versión en destino y queda en `CONFLICTO`.
+- **Caso 2, eliminación:** un `UPDATE` sobre un registro que en destino ya está
+  eliminado. Se usa el servicio 41 (eliminado en la 6.7 A).
+- **Caso 3, duplicidad:** un `INSERT` de un registro que ya existe en destino
+  con otra versión. Se usa un evento falso del servicio 81 (de la 6.8) con
+  versión 1; en MySQL está en la 2. Con la misma versión el motor lo daría por
+  ya aplicado.
+
+```sql
+-- como RUTASUR
+-- caso 2: 620 HNL = 25 USD; el trigger registra versión 3 -> 4
+UPDATE servicio_renta SET costo_diario = 620 WHERE id_servicio = 41;
+COMMIT;
+-- caso 3: mismo formato que un INSERT del trigger, con versión 1
+DECLARE
+  v_json VARCHAR2(4000);
+BEGIN
+  SELECT JSON_OBJECT(
+           'id_servicio' VALUE id_servicio,
+           'descripcion' VALUE descripcion,
+           'costo_diario' VALUE costo_diario,
+           'requiere_autorizacion' VALUE requiere_autorizacion,
+           'tipo_servicio' VALUE tipo_servicio,
+           'version_registro' VALUE 1,
+           'fecha_ultima_mod_utc' VALUE TO_CHAR(fecha_ultima_mod_utc, 'YYYY-MM-DD"T"HH24:MI:SS.FF6'),
+           'eliminado' VALUE eliminado
+           RETURNING VARCHAR2(4000))
+    INTO v_json
+    FROM servicio_renta
+   WHERE id_servicio = 81;
+  INSERT INTO bitacora_replicacion
+    (id_transaccion, tabla_afectada, id_registro, tipo_operacion, columnas_modificadas,
+     datos_anteriores_json, datos_nuevos_json, version_anterior, version_nueva)
+  VALUES
+    ('prueba-duplicidad', 'servicio_renta', '81', 'INSERT', NULL,
+     NULL, v_json, NULL, 1);
+  COMMIT;
+END;
+/
+```
+
+Después, como REPLICADOR, `EXEC pkg_replicacion.procesar_envio('MANUAL')` y:
+
+```sql
+SELECT orden_evento, tipo_operacion, id_registro, estado_replicacion,
+       intentos_replicacion, mensaje_error
+  FROM rutasur.bitacora_replicacion
+ WHERE tabla_afectada = 'servicio_renta' AND id_registro IN ('41', '81')
+ ORDER BY orden_evento;
+SELECT "extra_id", "costo_dia_usd", "version_registro", "eliminado"
+  FROM "extras"@flotamax WHERE "extra_id" IN (41, 81);
+COMMIT;
+SELECT id_log, nivel, tipo, mensaje FROM rutasur.log_replicacion
+ WHERE tipo = 'CONFLICTO' ORDER BY id_log DESC FETCH FIRST 2 ROWS ONLY;
+```
+
+Resultado del 2026-12-14:
+
+| | Caso 2 (orden 61, UPDATE 41) | Caso 3 (orden 62, INSERT 81) |
+|---|---|---|
+| Estado | `CONFLICTO`, 0 intentos | `CONFLICTO`, 0 intentos |
+| Mensaje | ELIMINACION: UPDATE sobre un registro eliminado (tombstone); no se recrea | DUPLICIDAD: el registro ya existe en destino (versión 2) |
+| `extras` en MySQL | sin cambio: 20 USD, versión 3, eliminado 1 | sin cambio: 15 USD, versión 2, eliminado 0 |
+| `eventos_aplicados` de MySQL | no está | no está |
+| Log | id 81, `ADVERTENCIA` `CONFLICTO` | id 82, `ADVERTENCIA` `CONFLICTO` |
+
+- El `LOTE` de la corrida (id 83): "Envío: 0 aplicados, 2 conflictos, 0 con error".
+- Segunda corrida: no toma ninguno de los dos ni escribe log (el último
+  `id_log` siguió en 83).
+- Anti-eco: la bitácora de MySQL quedó en 5 antes y después.
+- Queda a propósito una diferencia en el servicio 41: en Oracle 620 HNL,
+  versión 4, eliminado `S`; en MySQL versión 3. Gana la eliminación, así que no
+  se corrige (ver la regla de reconciliación en "Pendiente").
 
 **6.6 Reintentos y DLQ** (evento falso que apunta a un registro que no existe):
 
@@ -634,7 +719,8 @@ Resultado del 2026-12-14 (servicio 81):
   corrida. La espera del UPDATE 2 no escribe log ni cuenta como error.
 - Anti-eco: la bitácora de MySQL quedó en 5 antes y después de cada corrida.
 
-**Reprocesar algo que quedó en la DLQ** (cuando ya se corrigió la causa):
+**Reprocesar algo que quedó en la DLQ** (cuando ya se corrigió la causa; desde
+el dashboard se hace con los procedimientos del paso 8):
 
 ```sql
 UPDATE rutasur.bitacora_replicacion
@@ -687,6 +773,54 @@ EXEC DBMS_SCHEDULER.DISABLE('JOB_ENVIO_1, JOB_ENVIO_2, JOB_RECEPCION_1, JOB_RECE
 
 ---
 
+## Paso 8 — Reprocesar la DLQ desde el dashboard (`13_dashboard_*.sql`)
+
+**Qué hace:** dos procedimientos para el botón "Reprocesar" del dashboard.
+Solo devuelven a `PENDIENTE` un evento que esté en `DLQ` (intentos en 0, sin
+`proximo_intento` ni `mensaje_error`) y lo dejan en `log_replicacion`
+(`tipo = 'DLQ'`, `job = 'DASHBOARD'`). El usuario `DASHBOARD` no tiene `UPDATE`
+sobre las bitácoras: solo `EXECUTE` sobre estos dos procedimientos y `SELECT`
+sobre `bitacora_replicacion`, `eventos_aplicados`, `parametros_replicacion`,
+`log_replicacion` y `mapeo_replicacion` (los da `13_dashboard_rutasur.sql`).
+
+| Procedimiento | Se instala como | Bitácora que toca |
+|---|---|---|
+| `rutasur.prc_reprocesar_dlq` | RUTASUR (`13_dashboard_rutasur.sql`) | Oracle (eventos de envío) |
+| `replicador.prc_reprocesar_dlq_mysql` | REPLICADOR (`13_dashboard_replicador.sql`) | MySQL (eventos de recepción), por el link. Confirma primero en MySQL y después escribe el log en Oracle |
+
+Requiere que exista el usuario `DASHBOARD` (se crea en `01_usuarios.sql`).
+
+```sql
+-- sesión de RUTASUR
+@/tmp/13_dashboard_rutasur.sql
+-- sesión de REPLICADOR
+@/tmp/13_dashboard_replicador.sql
+```
+
+**Prueba** (como `DASHBOARD`): con un id que no existe, los dos rechazan sin
+tocar nada.
+
+```sql
+-- esperado: ORA-20201: El evento no existe o no está en la DLQ
+EXEC rutasur.prc_reprocesar_dlq('no-existe')
+-- esperado: ORA-20201
+EXEC replicador.prc_reprocesar_dlq_mysql('no-existe')
+```
+
+Con un evento que sí está en la DLQ, queda en `PENDIENTE` y la siguiente
+corrida lo vuelve a intentar.
+
+**Deshacer:**
+
+```sql
+-- como RUTASUR
+DROP PROCEDURE prc_reprocesar_dlq;
+-- como REPLICADOR
+DROP PROCEDURE prc_reprocesar_dlq_mysql;
+```
+
+---
+
 ## Si algo falla
 
 | Síntoma | Qué revisar |
@@ -708,6 +842,11 @@ EXEC DBMS_SCHEDULER.DISABLE('JOB_ENVIO_1, JOB_ENVIO_2, JOB_RECEPCION_1, JOB_RECE
 - **Equipo:** carga inicial (que cada base tenga los registros de la otra),
   reconciliación y la tabla/política final de conflictos
   (`registrar_conflicto` en `pkg_replicacion` es el punto donde se conecta).
+  Regla acordada para la reconciliación: un registro eliminado en las dos bases
+  cuenta como equivalente, aunque el resto de las columnas difiera (caso del
+  servicio 41 en la 6.5). Un registro eliminado en una base que no existe en
+  la otra también cuenta como equivalente (servicio 43, 6.7 B).
+- **Jorge:** caso 1 de la prueba 6.5 (conflicto concurrente).
 - **Facturas:** por ahora se convierten subtotal e ISV, y el total se recalcula
   como su suma en destino. Si se requiere que el subtotal también se recalcule
   desde las líneas, se agrega después.

@@ -21,7 +21,7 @@ La IP pública, la llave SSH y las contraseñas **no** se guardan en el reposito
 
 | Script | Se ejecuta como | Qué hace |
 |---|---|---|
-| `01_usuarios.sql` | `SYSTEM` en `FREEPDB1` | Crea `RUTASUR` (dueño del esquema) y `REPLICADOR` (replicación) |
+| `01_usuarios.sql` | `SYSTEM` en `FREEPDB1` | Crea `RUTASUR` (dueño del esquema), `REPLICADOR` (replicación) y `DASHBOARD` (interfaz web) |
 | `02_tablas.sql` | `RUTASUR` | Crea `catalogo_pais`, `parametros_replicacion` y las 10 tablas del enunciado |
 | `03_datos_prueba.sql` | `RUTASUR` | Carga 195 países, 6 parámetros de replicación y los datos de prueba de las 10 tablas |
 | `04_database_link.sql` | `REPLICADOR` | Documenta la configuración (ODBC, DG4ODBC, listener, tnsnames) y el database link `flotamax`; trae una prueba repetible de SELECT, INSERT, UPDATE y DELETE |
@@ -34,8 +34,10 @@ La IP pública, la llave SSH y las contraseñas **no** se guardan en el reposito
 | `10_control_replicacion.sql` | `RUTASUR` | `mapeo_replicacion`, `log_replicacion`, `prc_purgar_bitacora` y `JOB_PURGA` |
 | `11_pkg_replicacion.sql` | `REPLICADOR` | `PKG_REPLICACION`: el motor de envío y recepción |
 | `12_jobs_replicacion.sql` | `REPLICADOR` | 4 jobs de envío y recepción cada 30 s (se crean apagados) |
+| `13_dashboard_rutasur.sql` | `RUTASUR` | `SELECT` de las tablas de control y `prc_reprocesar_dlq` (devuelve a `PENDIENTE` un evento de la DLQ de Oracle, envío) para `DASHBOARD` |
+| `13_dashboard_replicador.sql` | `REPLICADOR` | `prc_reprocesar_dlq_mysql`: lo mismo para la DLQ de MySQL (recepción), por el link; `EXECUTE` para `DASHBOARD` |
 
-Los pasos 07 a 12, con sus pruebas, están en `GUIA_REPLICACION.md`.
+Los pasos 07 a 13, con sus pruebas, están en `GUIA_REPLICACION.md`.
 
 ```bash
 export NLS_LANG=AMERICAN_AMERICA.AL32UTF8   # para que las tildes se guarden bien
@@ -144,5 +146,5 @@ Cadena: Oracle → listener → DG4ODBC → unixODBC → MySQL Connector/ODBC �
 El link `flotamax` es privado de `REPLICADOR` y entra a MySQL con `repl_mysql`. El detalle está en `04_database_link.sql`.
 
 ## Pendiente
-- Prueba de recepción (MySQL → Oracle) y de conflictos, coordinadas con FlotaMax.
+- Prueba de conflictos, coordinada con FlotaMax.
 - Encender los 4 jobs de replicación (están creados y apagados).
