@@ -43,20 +43,29 @@ scp -i <tu-llave.pem> oracle/07_*.sql oracle/09_*.sql oracle/10_*.sql oracle/11_
 
 ## Paso 0 — Cómo ve el gateway la bitácora de MySQL
 
-**Qué pasa:** el driver ODBC de MySQL (utf8mb4) reporta cada columna al doble de
-su tamaño: `CHAR(36)` llega como `CHAR(72)` y el JSON, `VARCHAR(4000)`, como 8000
-bytes. Eso pasa el límite de `VARCHAR2` y Oracle lo convierte en `LONG`. Con
-columnas `LONG` el gateway no acepta `ORDER BY` (ORA-02070).
+**Qué pasa:** el gateway agranda el tamaño de las columnas de MySQL (utf8mb4).
+Cuánto depende de `HS_KEEP_REMOTE_COLUMN_SIZE` en `initFLOTAMAX.ora`:
 
-**Cómo lo resuelve el motor (`11_pkg_replicacion.sql`):** lee en dos tiempos.
-1. La lista de eventos pendientes **sin** los JSON, con `WHERE` y `ORDER BY "orden_evento"`.
-2. Por cada evento que va a aplicar, sus dos JSON con `WHERE "id_evento" = :1`
-   (`leer_json_remoto`), en variables `VARCHAR2(32767)`.
+| | Sin el parámetro (x24) | Con `HS_KEEP_REMOTE_COLUMN_SIZE = ALL` (x2) |
+|---|---|---|
+| `id_evento` `CHAR(36)` | `CHAR(864)` | `CHAR(72)` |
+| `columnas_modificadas`, `mensaje_error` | `LONG` | `VARCHAR2(2000)` |
+| JSON `VARCHAR(4000)` | `LONG` | `LONG` (8000 bytes) |
 
-Las columnas `CHAR` se leen en variables anchas y se les aplica `TRIM`.
+El parámetro **se usa** (está en `initFLOTAMAX.ora`): reduce de x24 a x2. Aun así
+los JSON pasan el límite de `VARCHAR2` y siguen como `LONG`. Con columnas `LONG`
+el gateway no acepta `ORDER BY` (ORA-02070). El parámetro se lee al abrir la
+sesión: después de cambiarlo, salir de SQL*Plus y entrar de nuevo.
 
-> Se probó `HS_KEEP_REMOTE_COLUMN_SIZE = ALL` en `initFLOTAMAX.ora`: no cambia
-> nada, porque el tamaño ya viene doblado desde el driver. No se usa.
+**Cómo lo resuelve el motor (`11_pkg_replicacion.sql`):** lee en dos tiempos, así
+que funciona con o sin el parámetro.
+1. La lista de eventos pendientes **sin** `columnas_modificadas` ni los JSON,
+   con `WHERE` y `ORDER BY "orden_evento"`.
+2. Por cada evento que va a aplicar, `columnas_modificadas` y los dos JSON con
+   `WHERE "id_evento" = :1` (`leer_json_remoto`), en variables `VARCHAR2(32767)`.
+
+Las demás columnas de texto se leen en variables `VARCHAR2(4000)` y se les aplica
+`TRIM` (los `CHAR` llegan rellenos con espacios).
 
 **Prueba** (como REPLICADOR):
 
@@ -64,9 +73,9 @@ Las columnas `CHAR` se leen en variables anchas y se les aplica `TRIM`.
 DESC "bitacora_replicacion"@flotamax
 ```
 
-Esperado: `datos_anteriores_json` y `datos_nuevos_json` salen como `LONG`, y
-`columnas_modificadas` como `VARCHAR2(2000)`. Si algún día salen como
-`VARCHAR2`, la lectura en dos tiempos sigue funcionando igual.
+Esperado (con el parámetro): `id_evento` como `CHAR(72)`, `columnas_modificadas`
+como `VARCHAR2(2000)`, y `datos_anteriores_json` y `datos_nuevos_json` como `LONG`.
+Si sale `CHAR(864)`, falta el parámetro en `initFLOTAMAX.ora`.
 
 La lectura en dos tiempos se comprueba en el Paso 6 (recepción a mano).
 
@@ -248,6 +257,10 @@ DROP TABLE mapeo_replicacion PURGE;
 5. Confirma primero en el destino y después marca el evento en el origen
    (commits separados: el gateway no deja modificar las dos bases en una misma
    transacción).
+6. **Orden:** dentro de una transacción, por `secuencia`; entre transacciones,
+   por registro. Un evento espera si hay un evento anterior del mismo registro
+   (tabla + `id_registro`) en `PENDIENTE`, `ERROR` o `EN_PROCESO`. Esperar no
+   suma intentos. Un evento en `DLQ` no bloquea.
 
 | Situación | Resultado |
 |---|---|
@@ -259,6 +272,7 @@ DROP TABLE mapeo_replicacion PURGE;
 | DELETE | borrado lógico (`eliminado`) |
 | Error (link caído, registro aún no existe…) | `ERROR`, reintento en 5, 15, 45, 135 s |
 | quinto fallo | `DLQ` |
+| Evento anterior del mismo registro sin aplicar | espera sin sumar intento (envío: `ERROR` "Espera a un evento anterior del mismo registro"; recepción: sigue `PENDIENTE`) |
 
 ```sql
 -- sesión de REPLICADOR (ver "Cómo conectarse")
@@ -340,10 +354,11 @@ END;
 ```
 
 Esperado: `OK` en las 11. `UPDATE command denied` (MySQL 1142) = falta el
-permiso en esa tabla; pedírselo a Jorge. No prueba el `INSERT`: eso se ve en 6.1.
+permiso en esa tabla; hay que darlo del lado de MySQL. No prueba el `INSERT`: eso se ve en 6.1.
 
-> Resultado del 2026-12-14: 10 de 11. Falta `UPDATE` en `movimientos_flota`
-> (par de `traslado_vehiculo`); pendiente del lado de MySQL.
+> Resultado del 2026-12-14: primero 10 de 11 (faltaba `UPDATE` en
+> `movimientos_flota`, par de `traslado_vehiculo`). Después de habilitarlo en
+> MySQL: 11 de 11.
 
 **Anti-eco de MySQL (en cada envío).** Contar la bitácora de MySQL antes y
 después de `procesar_envio`. Si el número sube, los triggers de FlotaMax no
@@ -411,15 +426,58 @@ COMMIT;
 EXEC pkg_replicacion.procesar_envio('MANUAL')
 ```
 
-**6.4 Recepción:** pedirle a Jorge un cambio en MySQL (o hacerlo vos con su
-usuario de aplicación), luego:
+**6.4 Recepción** (MySQL -> Oracle). El cambio se hace en MySQL con el usuario
+de aplicación de FlotaMax, no con `repl_mysql` (sus triggers lo ignoran y no
+quedaría en la bitácora). Luego, como REPLICADOR:
 
 ```sql
--- como REPLICADOR
+-- anti-eco: el conteo de la bitácora de Oracle no debe cambiar
+SELECT COUNT(*) FROM rutasur.bitacora_replicacion;
 EXEC pkg_replicacion.procesar_recepcion('MANUAL')
-SELECT "estado_replicacion", "mensaje_error" FROM "bitacora_replicacion"@flotamax
- ORDER BY "orden_evento" DESC FETCH FIRST 3 ROWS ONLY;
+-- orden_evento = orden real; sin ORDER BY por si mensaje_error llega como LONG
+SELECT "orden_evento", "tipo_operacion", "id_registro", "estado_replicacion",
+       "intentos_replicacion", "proximo_intento", "mensaje_error"
+  FROM "bitacora_replicacion"@flotamax
+ WHERE "tabla_afectada" = 'centros_operacion';
+COMMIT;
+SELECT COUNT(*) FROM rutasur.bitacora_replicacion;
 ```
+
+Para no esperar los reintentos, adelantar `proximo_intento` del evento en MySQL.
+La fecha se calcula en una variable: el gateway no manda funciones a MySQL
+(ORA-02070).
+
+```sql
+DECLARE
+  v_prox DATE := CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) - 1/1440;
+BEGIN
+  UPDATE "bitacora_replicacion"@flotamax
+     SET "proximo_intento" = v_prox
+   WHERE "id_evento" = '<id>' AND "estado_replicacion" = 'ERROR';
+  COMMIT;
+END;
+/
+```
+
+Resultado del 2026-12-14 (`centros_operacion`):
+
+| Evento | Resultado |
+|---|---|
+| UPDATE centro 2 (orden 2; el centro no existe en Oracle) | `ERROR` 1 a 4 con ORA-20103 (5, 15, 45, 135 s) y `DLQ` al quinto |
+| INSERT centro 14 (orden 8) | `APLICADO` en una corrida en que el centro 2 fallaba: HN, TALLER, San Pedro Sula, 12, versión 1, `N`; está en `eventos_aplicados` |
+| UPDATE centro 2 (orden 10, otra transacción) | `PENDIENTE` con 0 intentos mientras el orden 2 estaba en `ERROR` (orden por registro); en la corrida en que el orden 2 pasó a `DLQ`, intentó por su cuenta (`ERROR` 1) |
+| INSERT y DELETE centro 10000 | `DESCARTADO` en MySQL (ver el límite de abajo) |
+
+La bitácora de Oracle quedó en 6 antes y después de cada corrida (anti-eco).
+El orden 10 quedó en `ERROR`: el centro 2 no existe en Oracle, así que llegará
+a `DLQ` cuando la recepción siga corriendo.
+
+> **Límite conocido: `id_sucursal` es `NUMBER(4)`** (hasta 9999). Si MySQL
+> genera un `centro_id` mayor, la recepción falla con ORA-01438 y el evento
+> termina en la DLQ. Pasó en esta prueba: la demo del `04` inserta los centros
+> 9996 y 9998 con id explícito, el `AUTO_INCREMENT` de `centros_operacion`
+> subió y el siguiente id par fue 10000. Después de la demo hay que reiniciar
+> el `AUTO_INCREMENT` en MySQL (lo hace el `04` del lado de MySQL).
 
 **6.5 Conflicto concurrente:** cambiar el mismo registro en las dos bases antes
 de correr los procesos. El que llega segundo queda en `CONFLICTO` y en
@@ -505,6 +563,77 @@ pasarlo a `DESCARTADO`.
   Queda a propósito una diferencia: la fila existe en MySQL (eliminada) y no
   en Oracle. La reconciliación no debería contarla como inconsistencia.
 
+**6.8 Orden por registro en el envío.** Dos UPDATE del mismo registro en
+transacciones distintas: el primero falla a propósito y el segundo no debe
+aplicarse antes que él.
+
+```sql
+-- como RUTASUR: servicio de prueba (124 HNL = 5 USD); como REPLICADOR: procesar_envio
+INSERT INTO servicio_renta (descripcion, costo_diario, requiere_autorizacion, tipo_servicio)
+VALUES ('Prueba orden 6.8', 124, 'N', 'EQUIPO');
+COMMIT;
+
+-- como RUTASUR: UPDATE 1, evento falso ("abc" no es un número: falla al transformar)
+SET SERVEROUTPUT ON
+DECLARE
+  v_id VARCHAR2(30);
+BEGIN
+  SELECT TO_CHAR(id_servicio) INTO v_id FROM servicio_renta
+   WHERE descripcion = 'Prueba orden 6.8';
+  INSERT INTO bitacora_replicacion
+    (id_transaccion, tabla_afectada, id_registro, tipo_operacion, columnas_modificadas,
+     datos_anteriores_json, datos_nuevos_json, version_anterior, version_nueva)
+  VALUES
+    ('prueba-orden', 'servicio_renta', v_id, 'UPDATE', '["costo_diario"]',
+     '{"id_servicio":' || v_id || '}',
+     '{"id_servicio":' || v_id || ',"costo_diario":"abc","version_registro":2,'
+       || '"fecha_ultima_mod_utc":"2026-12-14T00:00:00.000000"}',
+     1, 2);
+  COMMIT;
+END;
+/
+-- UPDATE 2, cambio real en otra transacción (372 HNL = 15 USD)
+UPDATE servicio_renta SET costo_diario = 372 WHERE descripcion = 'Prueba orden 6.8';
+COMMIT;
+```
+
+Después, como REPLICADOR, correr `procesar_envio` y entre corridas adelantar
+los eventos en `ERROR` del servicio:
+
+```sql
+UPDATE rutasur.bitacora_replicacion
+   SET proximo_intento = SYS_EXTRACT_UTC(SYSTIMESTAMP) - INTERVAL '1' SECOND
+ WHERE tabla_afectada = 'servicio_renta'
+   AND id_registro = (SELECT TO_CHAR(id_servicio) FROM rutasur.servicio_renta
+                       WHERE descripcion = 'Prueba orden 6.8')
+   AND estado_replicacion = 'ERROR';
+COMMIT;
+```
+
+Atajo para no hacer tres corridas más: antes de la corrida 3, dejar el evento
+falso en 4 intentos (el siguiente fallo lo manda a la DLQ) y adelantar.
+
+```sql
+UPDATE rutasur.bitacora_replicacion SET intentos_replicacion = 4
+ WHERE id_transaccion = 'prueba-orden' AND estado_replicacion = 'ERROR';
+COMMIT;
+```
+
+Resultado del 2026-12-14 (servicio 81):
+
+| Corrida | UPDATE 1 (falso, orden 42) | UPDATE 2 (real, orden 43) | `extras` 81 en MySQL |
+|---|---|---|---|
+| Antes (envío del INSERT) | — | — | 5 USD, versión 1 |
+| 1 | `ERROR` 1: ORA-20110 (`abc` no convierte) | `ERROR` **0 intentos**: "Espera a un evento anterior del mismo registro" | sin cambio |
+| 2 | `ERROR` 2 | sigue en 0 intentos, esperando | sin cambio |
+| 3 (con el atajo) | `DLQ` 5 | `APLICADO` en la misma corrida | 15 USD, versión 2 |
+| 4 | no se toca | no se toca | sin cambio |
+
+- `eventos_aplicados` de MySQL tiene el INSERT y el UPDATE real; el falso no.
+- Log: un `REINTENTO` por cada fallo (5 y 15 s), un `DLQ` y un `LOTE` por
+  corrida. La espera del UPDATE 2 no escribe log ni cuenta como error.
+- Anti-eco: la bitácora de MySQL quedó en 5 antes y después de cada corrida.
+
 **Reprocesar algo que quedó en la DLQ** (cuando ya se corrigió la causa):
 
 ```sql
@@ -566,15 +695,14 @@ EXEC DBMS_SCHEDULER.DISABLE('JOB_ENVIO_1, JOB_ENVIO_2, JOB_RECEPCION_1, JOB_RECE
 | `PLS-00201: rutasur.pkg_transformacion` | Paso 2 no hecho o el package de Tiffany tiene errores |
 | Error con un bind de fecha hacia MySQL | En `11_pkg_replicacion.sql` poner `c_ts_como_fecha := TRUE` y volver a correrlo |
 | `ORA-28500` / `ORA-02063` | MySQL apagado o link caído: el evento se reintenta solo |
+| `ORA-01438` en la recepción | Id de MySQL más grande que la columna de Oracle (ej. `centro_id` > 9999): reiniciar el `AUTO_INCREMENT` en MySQL; el evento termina en DLQ |
+| "Recepción detenida: ORA-02070" en `log_replicacion` | Falta `HS_KEEP_REMOTE_COLUMN_SIZE = ALL` en `initFLOTAMAX.ora` o el `11` es una versión vieja (ver Paso 0) |
 | Eventos en `EN_PROCESO` que no avanzan | Se liberan solos a los 5 min (reserva vencida) |
 | Bloqueos raros con el link | Sesiones viejas de `dg4odbc`: cerrarlas como usuario oracle |
 | `ORA-12514` al conectar | Revisar con `lsnrctl status` que `freepdb1` aparezca `READY`; si no, `ALTER SYSTEM REGISTER;` como sysdba. Último recurso (con la configuración actual no debería hacer falta): `ALTER SYSTEM SET LOCAL_LISTENER='(ADDRESS=(PROTOCOL=IPC)(KEY=EXTPROC1521))' SCOPE=MEMORY;` y de nuevo `ALTER SYSTEM REGISTER;` |
 
 ## Pendiente (depende del equipo)
 
-- **Jorge (MySQL):** el usuario `repl_mysql` necesita `SELECT, INSERT, UPDATE`
-  en las 10 tablas de FlotaMax (sin DELETE), y confirmar que un DELETE que
-  viene de Oracle se aplica como `eliminado = TRUE`.
 - **Tiffany:** declarar `cargar_parametros` en la especificación y llamarlo
   en un bloque de inicialización del package.
 - **Equipo:** carga inicial (que cada base tenga los registros de la otra),
