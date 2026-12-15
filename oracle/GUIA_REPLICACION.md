@@ -105,7 +105,7 @@ a la VM con `scp` como `/tmp/pkg_spec.sql` y `/tmp/pkg_body.sql`.
 
 > Si el body da `PLS-00103` en las líneas 138 y 147: en PL/SQL `CAST` no
 > acepta `NUMBER(12,2)`. Cambiar `CAST(ROUND(...) AS NUMBER(12,2))` por
-> `ROUND(..., 2)` (`v_resultado` ya es `NUMBER(12,2)`). Avisado a Tiffany.
+> `ROUND(..., 2)` (`v_resultado` ya es `NUMBER(12,2)`).
 
 ```sql
 -- sesión de RUTASUR (ver "Cómo conectarse")
@@ -258,7 +258,7 @@ DROP TABLE mapeo_replicacion PURGE;
 | UPDATE sobre registro eliminado | `CONFLICTO` ELIMINACION (no se recrea) |
 | DELETE | borrado lógico (`eliminado`) |
 | Error (link caído, registro aún no existe…) | `ERROR`, reintento en 5, 15, 45, 135 s |
-| 5.o fallo | `DLQ` |
+| quinto fallo | `DLQ` |
 
 ```sql
 -- sesión de REPLICADOR (ver "Cómo conectarse")
@@ -343,7 +343,7 @@ Esperado: `OK` en las 11. `UPDATE command denied` (MySQL 1142) = falta el
 permiso en esa tabla; pedírselo a Jorge. No prueba el `INSERT`: eso se ve en 6.1.
 
 > Resultado del 2026-12-14: 10 de 11. Falta `UPDATE` en `movimientos_flota`
-> (par de `traslado_vehiculo`); pedido a Jorge.
+> (par de `traslado_vehiculo`); pendiente del lado de MySQL.
 
 **Anti-eco de MySQL (en cada envío).** Contar la bitácora de MySQL antes y
 después de `procesar_envio`. Si el número sube, los triggers de FlotaMax no
@@ -568,7 +568,7 @@ EXEC DBMS_SCHEDULER.DISABLE('JOB_ENVIO_1, JOB_ENVIO_2, JOB_RECEPCION_1, JOB_RECE
 | `ORA-28500` / `ORA-02063` | MySQL apagado o link caído: el evento se reintenta solo |
 | Eventos en `EN_PROCESO` que no avanzan | Se liberan solos a los 5 min (reserva vencida) |
 | Bloqueos raros con el link | Sesiones viejas de `dg4odbc`: cerrarlas como usuario oracle |
-| `ORA-12514` al conectar | `ALTER SYSTEM SET LOCAL_LISTENER='(ADDRESS=(PROTOCOL=IPC)(KEY=EXTPROC1521))' SCOPE=MEMORY; ALTER SYSTEM REGISTER;` como sysdba |
+| `ORA-12514` al conectar | Revisar con `lsnrctl status` que `freepdb1` aparezca `READY`; si no, `ALTER SYSTEM REGISTER;` como sysdba. Último recurso (con la configuración actual no debería hacer falta): `ALTER SYSTEM SET LOCAL_LISTENER='(ADDRESS=(PROTOCOL=IPC)(KEY=EXTPROC1521))' SCOPE=MEMORY;` y de nuevo `ALTER SYSTEM REGISTER;` |
 
 ## Pendiente (depende del equipo)
 
@@ -580,6 +580,6 @@ EXEC DBMS_SCHEDULER.DISABLE('JOB_ENVIO_1, JOB_ENVIO_2, JOB_RECEPCION_1, JOB_RECE
 - **Equipo:** carga inicial (que cada base tenga los registros de la otra),
   reconciliación y la tabla/política final de conflictos
   (`registrar_conflicto` en `pkg_replicacion` es el punto donde se conecta).
-- **Facturas:** hoy se convierte subtotal e ISV y el total se recalcula como su
-  suma en destino. Si el profe quiere que el subtotal también se recalcule
+- **Facturas:** por ahora se convierten subtotal e ISV, y el total se recalcula
+  como su suma en destino. Si se requiere que el subtotal también se recalcule
   desde las líneas, se agrega después.

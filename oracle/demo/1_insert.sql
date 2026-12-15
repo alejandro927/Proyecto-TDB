@@ -1,3 +1,4 @@
+-- Inserta en MySQL, por el database link, el centro de prueba 9998.
 SET ECHO ON
 DECLARE
   v_utc DATE := CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE);

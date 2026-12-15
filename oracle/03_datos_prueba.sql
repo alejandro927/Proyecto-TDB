@@ -1,5 +1,5 @@
 -- Catálogo de países: MISMA lista que en MySQL (se compara por nombre exacto, con tildes).
--- Un INSERT por fila: Oracle 19c/21c no acepta INSERT ... VALUES (...),(...).
+-- Un INSERT por fila.
 -- Si usamos SQL*Plus/SQLcl, guardar el archivo en UTF-8 y ejecutar con NLS_LANG=AMERICAN_AMERICA.AL32UTF8
 SET DEFINE OFF
 INSERT INTO catalogo_pais (codigo_iso, nombre_pais) VALUES ('AD', 'Andorra');
@@ -199,7 +199,7 @@ INSERT INTO catalogo_pais (codigo_iso, nombre_pais) VALUES ('ZM', 'Zambia');
 INSERT INTO catalogo_pais (codigo_iso, nombre_pais) VALUES ('ZW', 'Zimbabue');
 
 -- Parámetros de replicación: mismos nombres que en MySQL, cambian solo los valores propios de este nodo.
--- TASA_HNL_POR_USD: 24.80 es el ejemplo del enunciado, confirmar la tasa asignada al equipo.
+-- TASA_HNL_POR_USD: 24.80, fija para el proyecto; el motor la lee de parametros_replicacion.
 INSERT INTO parametros_replicacion (nombre_parametro, valor_numerico, valor_texto, descripcion)
 VALUES ('TASA_HNL_POR_USD', 24.8000, NULL,
         'Lempiras por 1 dólar. HNL->USD divide, USD->HNL multiplica. Redondeo 2 decimales mitad hacia arriba');

@@ -4,8 +4,6 @@
 -- Misma estructura que la bitácora de MySQL (mysql/05_bitacora.sql).
 -- Aquí se guarda cada cambio de las 10 tablas de RutaSur, para que el job
 -- de envío lo lea y lo aplique en MySQL por el database link.
--- FALTA: los triggers que llenan la bitácora (van en otro archivo)
--- FALTA: el job que borra los eventos viejos (más de 7 días)
 -- =====================================================================
 -- SQL*Plus corta una sentencia en la primera línea en blanco, esto lo evita
 SET SQLBLANKLINES ON
@@ -45,8 +43,7 @@ CREATE TABLE bitacora_replicacion (
   -- versión del registro antes y después del cambio (para los conflictos)
   version_anterior        NUMBER(10),
   version_nueva           NUMBER(10),
-  -- huella SHA-256 de cómo quedó el registro, para comparar que lo que
-  -- se aplicó en MySQL es lo mismo que se mandó
+  -- huella SHA-256 del registro; se copia a eventos_aplicados para la reconciliación
   hash_registro           CHAR(64),
   -- control de la replicación
   estado_replicacion      VARCHAR2(10)   DEFAULT 'PENDIENTE' NOT NULL,

@@ -3,19 +3,19 @@
 -- Motor de replicación. Lo llaman los jobs (archivo 12).
 --   procesar_envio     : bitácora de Oracle  -> tablas de MySQL
 --   procesar_recepcion : bitácora de MySQL   -> tablas de Oracle
---   probar_conversion  : prueba una transformación suelta (para la defensa)
+--   probar_conversion  : prueba una transformación suelta
 -- Ejecutar como REPLICADOR (dueño del database link flotamax).
 --
 -- Reglas que cumple:
 --   - Solo columnas_modificadas (más versión y fecha técnica).
---   - Transformaciones con el package de Tiffany (rutasur.pkg_transformacion)
+--   - Transformaciones con el package de transformación (rutasur.pkg_transformacion)
 --     y la tasa/offset leídos de parametros_replicacion.
 --   - Idempotencia con eventos_aplicados (no aplica dos veces un evento).
 --   - Orden por transacción: si un evento falla, los siguientes de la
 --     misma transacción esperan.
 --   - Conflictos: DUPLICIDAD, CONCURRENTE (versión distinta), ELIMINACION
 --     (UPDATE sobre tombstone). Quedan en CONFLICTO y se registran en log.
---   - Fallos: reintento con espera 5, 15, 45, 135 s; al 5.o intento -> DLQ.
+--   - Fallos: reintento con espera 5, 15, 45, 135 s; al quinto intento -> DLQ.
 --   - Un DELETE se aplica como borrado lógico (eliminado), nunca físico.
 --   - Commits separados para lo local y lo remoto: el gateway (DG4ODBC)
 --     no permite modificar Oracle y MySQL en la misma transacción.
@@ -106,7 +106,7 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
   END escribir_log;
 
   -- Lee tasa, offset y máximo de intentos. Se los pasa al package de
-  -- Tiffany (sus variables públicas) mientras ella no los cargue sola.
+  -- transformación (sus variables públicas) mientras no los cargue por sí mismo.
   PROCEDURE cargar_parametros IS
     v NUMBER;
   BEGIN

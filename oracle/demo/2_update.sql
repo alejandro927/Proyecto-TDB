@@ -1,3 +1,4 @@
+-- Actualiza en MySQL el centro 9998: capacidad, nombre, versión y fecha UTC.
 SET ECHO ON
 DECLARE
   v_utc DATE := CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE);

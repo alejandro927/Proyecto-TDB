@@ -1,17 +1,17 @@
 -- =====================================================================
 -- 04_database_link.sql  -  RutaSur (Oracle) -> FlotaMax (MySQL)
--- Database link heterogeneo con DG4ODBC (Heterogeneous Services)
+-- Database link heterogéneo con DG4ODBC (Heterogeneous Services)
 --
 -- Cadena: Oracle -> listener -> dg4odbc -> unixODBC -> MySQL ODBC -> MySQL
 --
--- IMPORTANTE: este archivo NO lleva contrasenas ni IPs reales.
+-- IMPORTANTE: este archivo NO lleva contraseñas ni IPs reales.
 --   <HOST_MYSQL>, <PUERTO_MYSQL> y <CLAVE_REPL_MYSQL> se reemplazan
 --   solo en el servidor, nunca en el repositorio.
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
--- PARTE A. Configuracion del sistema operativo (no es SQL; se hace en la
--- VM de Oracle). Se deja documentada aqui como referencia.
+-- PARTE A. Configuración del sistema operativo (no es SQL; se hace en la
+-- VM de Oracle). Se deja documentada aquí como referencia.
 -- ---------------------------------------------------------------------
 /*
 A1. Paquetes (como azureuser):
@@ -68,19 +68,19 @@ A6. Recargar y comprobar
 -- PARTE B. Crear el database link  (conectado como REPLICADOR en FREEPDB1)
 --   sqlplus replicador@//<HOST_INTERNO_VM_ORACLE>:1521/freepdb1
 -- El link es privado de REPLICADOR: los triggers ignoran a ese usuario
--- (evita la replicacion circular / eco).
+-- (evita la replicación circular / eco).
 -- ---------------------------------------------------------------------
 -- CREATE DATABASE LINK flotamax
 --   CONNECT TO "repl_mysql" IDENTIFIED BY "<CLAVE_REPL_MYSQL>"
 --   USING 'FLOTAMAX';
 
 -- Notas del gateway:
---  * Tablas y columnas de MySQL van entre comillas dobles y en minuscula.
---  * Hacer COMMIT despues de cada cambio remoto.
---  * Funciones como CAST no se envian a MySQL (ORA-02070): se calculan
+--  * Tablas y columnas de MySQL van entre comillas dobles y en minúscula.
+--  * Hacer COMMIT después de cada cambio remoto.
+--  * Funciones como CAST no se envían a MySQL (ORA-02070): se calculan
 --    antes en Oracle (variable PL/SQL) y se manda solo el valor.
---  * Homologacion: eliminado es BOOLEAN (0/1) en MySQL y 'S'/'N' en Oracle;
---    las fechas en MySQL estan en UTC.
+--  * Homologación: eliminado es BOOLEAN (0/1) en MySQL y 'S'/'N' en Oracle;
+--    las fechas en MySQL están en UTC.
 
 -- ---------------------------------------------------------------------
 -- PARTE C. Prueba de SELECT, INSERT, UPDATE y DELETE (repetible)

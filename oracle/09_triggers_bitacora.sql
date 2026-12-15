@@ -3,7 +3,7 @@
 -- Triggers que llenan bitacora_replicacion en las 10 tablas.
 -- Ejecutar como RUTASUR (dueño de las tablas). Requiere 05_bitacora.sql.
 --
--- Por tabla hay 2 triggers (misma lógica que los de MySQL de Jorge):
+-- Por tabla hay 2 triggers (misma lógica que los triggers de MySQL):
 --   trg_ver_<tabla>_bu   BEFORE UPDATE: sube version_registro y
 --                        fecha_ultima_mod_utc si cambió una columna de negocio.
 --   trg_bit_<tabla>_aiud AFTER INSERT/UPDATE/DELETE: escribe en la bitácora.
@@ -12,7 +12,8 @@
 -- y no se toca la versión: se conserva la que trae MySQL.
 -- JSON: claves = nombres de columna de Oracle; fechas 'YYYY-MM-DDTHH24:MI:SS'
 -- (mismo formato que MySQL); la transformación la hace el job, no el trigger.
--- ARCHIVO GENERADO a partir de 02_tablas.sql.
+-- Los 20 triggers siguen el mismo patrón; las columnas de cada uno salen de
+-- 02_tablas.sql.
 -- =====================================================================
 SET DEFINE OFF
 SET SQLBLANKLINES ON
