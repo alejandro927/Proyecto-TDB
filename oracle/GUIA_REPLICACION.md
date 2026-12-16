@@ -25,7 +25,7 @@ de SQL*Plus da `SP2-0306`. Para dejar varias pruebas en un mismo log:
 Subir los archivos a la VM (desde la carpeta del repo, en tu PC):
 
 ```
-scp -i <tu-llave.pem> oracle/07_*.sql oracle/09_*.sql oracle/10_*.sql oracle/11_*.sql oracle/12_*.sql oracle/13_*.sql azureuser@<IP-de-la-VM>:/tmp/
+scp -i <tu-llave.pem> oracle/07_*.sql oracle/09_*.sql oracle/1*.sql oracle/pruebas/*.sql azureuser@<IP-de-la-VM>:/tmp/
 ```
 
 | Paso | Archivo | Usuario | Qué deja hecho |
@@ -35,10 +35,21 @@ scp -i <tu-llave.pem> oracle/07_*.sql oracle/09_*.sql oracle/10_*.sql oracle/11_
 | 2 | package de Tiffany | RUTASUR | `PKG_TRANSFORMACION` instalado y con permiso para REPLICADOR |
 | 3 | `09_triggers_bitacora.sql` | RUTASUR | Cada cambio en Oracle queda en la bitácora |
 | 4 | `10_control_replicacion.sql` | RUTASUR | Mapeo de columnas, tabla de logs y purga diaria |
+| 4b | `14_conflictos.sql` | RUTASUR | Tabla de conflictos (antes del 11) |
 | 5 | `11_pkg_replicacion.sql` | REPLICADOR | El motor que envía y recibe |
 | 6 | Pruebas a mano | REPLICADOR / RUTASUR | Se confirma que todo funciona antes de automatizar |
 | 7 | `12_jobs_replicacion.sql` | REPLICADOR | 4 jobs cada 30 s (se crean apagados) |
 | 8 | `13_dashboard_rutasur.sql` y `13_dashboard_replicador.sql` | RUTASUR y REPLICADOR | El dashboard puede reprocesar la DLQ sin tener `UPDATE` |
+| 9 | `15_acciones_operador.sql` | RUTASUR | El dashboard pide acciones en una tabla y un job las procesa (antes del 11) |
+| 10 | `16_reconciliacion.sql` | RUTASUR | Tablas de resultados de la reconciliación (antes del 11) |
+| 11 | `17a_*.sql` y `17b_*.sql` | REPLICADOR y RUTASUR | Carga inicial del lado Oracle |
+| 12 | `18_jobs_reconciliacion_acciones.sql` | REPLICADOR | Jobs de reconciliación (10 min) y de acciones (30 s), apagados |
+| 13 | `19a`, `19b`, `19c` | RUTASUR, REPLICADOR, RUTASUR | Vista del estado de los jobs para el dashboard |
+| 14 | `pruebas/F0` a `F8` | varios | Pruebas de las políticas, la transacción como unidad, las acciones, la reconciliación y la carga inicial |
+
+**Orden real de instalación:** 07, package de Tiffany, 09, 10, 14, 15, 16, 11,
+12, 13, 17a, 17b, 18, 19a, 19b, 19c. El 11 va después del 14, 15 y 16 porque
+usa sus tablas.
 
 ---
 
@@ -1255,6 +1266,6 @@ Resultado del 2026-12-15:
   `acciones_operador`.
 - **Tasa de cambio:** `parametros_replicacion` usa 24.80 HNL por USD (ejemplo
   del enunciado); confirmar la del grupo.
-- **Facturas:** por ahora se convierten subtotal e ISV, y el total se recalcula
-  como su suma en destino. Si se requiere que el subtotal también se recalcule
-  desde las líneas, se agrega después.
+- **Facturas:** hoy se convierten subtotal e ISV, y el total se recalcula como
+  su suma en destino. El enunciado pide recalcular también subtotal e ISV a
+  partir de las líneas convertidas (detalle de factura).
