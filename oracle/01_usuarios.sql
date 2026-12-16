@@ -11,7 +11,7 @@ CREATE USER rutasur IDENTIFIED BY "<CLAVE_RUTASUR>"
   DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
 
 GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE, CREATE TRIGGER,
-      CREATE PROCEDURE, CREATE VIEW, CREATE JOB, CREATE DATABASE LINK
+      CREATE PROCEDURE, CREATE VIEW, CREATE TYPE, CREATE JOB, CREATE DATABASE LINK
   TO rutasur;
 
 -- Usuario dedicado de replicación: dueño de los jobs y del database link.
@@ -23,8 +23,9 @@ CREATE USER replicador IDENTIFIED BY "<CLAVE_REPLICADOR>";
 GRANT CREATE SESSION, CREATE JOB, CREATE DATABASE LINK, CREATE PROCEDURE
   TO replicador;
 
--- Usuario del dashboard: solo lectura y los procedimientos de reprocesar la DLQ.
--- Sus permisos los otorgan RUTASUR y REPLICADOR en los scripts 13.
+-- Usuario del dashboard: lee las tablas de control y pide acciones (reprocesar
+-- la DLQ, resolver conflictos, reconciliar) insertándolas en acciones_operador.
+-- Sus permisos los otorgan RUTASUR y REPLICADOR en los scripts 13 a 19.
 CREATE USER dashboard IDENTIFIED BY "<CLAVE_DASHBOARD>";
 GRANT CREATE SESSION TO dashboard;
 
