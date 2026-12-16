@@ -1,4 +1,5 @@
 const { getOracleConnection, getMySQLConnection } = require('../config/db');
+const oracledb = require('oracledb');
 
 //Mapeo de tablas ORACLE <-> MYSQL
 const MAPEO_TABLAS = [
@@ -16,143 +17,74 @@ const MAPEO_TABLAS = [
 
 //Obtener historial
 const getHistorial = async (req, res) => {
-    let connMysql = null;
+    let conexOra = null;
     try {
-        connMysql = await getMySQLConnection();
+        conexOra = await getOracleConnection();
+        const result = await conexOra.execute(`
+            SELECT id_reconciliacion, 
+                   TO_CHAR(fecha_inicio_utc, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_inicio,
+                   TO_CHAR(fecha_fin_utc, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_fin,
+                   origen, estado, comparados, diferencias, justificadas, en_camino, mensaje
+            FROM rutasur.reconciliacion_replicacion
+            ORDER BY fecha_inicio_utc DESC
+            FETCH FIRST 20 ROWS ONLY
+        `);
 
-        //Contar los eventos por estado
-        const [rows] = await connMysql.execute(`
-                SELECT
-                COUNT(CASE WHEN estado_replicacion = 'APLICADO' THEN 1 END) AS aplicados,
-                COUNT(CASE WHEN estado_replicacion = 'ERROR' THEN 1 END) AS errores,
-                COUNT(CASE WHEN estado_replicacion = 'CONFLICTO' THEN 1 END) AS conflictos,
-                COUNT(CASE WHEN estado_replicacion = 'DLQ' THEN 1 END) AS dlq,
-                MAX(fecha_aplicacion) AS ultima_aplicacion
-                FROM bitacora_replicacion
-            `);
+        const historial = result.rows.map(row => ({
+            id_reconciliacion: row.ID_RECONCILIACION,
+            fecha_inicio: row.FECHA_INICIO,
+            fecha_fin: row.FECHA_FIN,
+            estado: row.ESTADO,
+            tablas_revisadas: row.COMPARADOS || 0,
+            discrepancias_encontradas: row.DIFERENCIAS || 0,
+            discrepancias_resueltas: row.JUSTIFICADAS || 0,
+            iniciado_por: row.ORIGEN,
+            mensaje: row.MENSAJE,
+            en_camino: row.EN_CAMINO || 0
+        }));
 
-            const stats = rows[0];
-
-            //Generar historial en base a la fecha actual
-            const historial = [
-                {
-                    id_reconciliacion: Date.now(),
-                    //Hace 1 minuto
-                    fecha_inicio: new Date(Date.now() - 60000).toISOString(), 
-                    fecha_fin: new Date().toISOString(), 
-                    estado: (stats.errores > 0 || stats.conflictos > 0) ? 'FALLIDO' : "EXITOSO",
-                    tablas_revisadas: 10,
-                    discrepancias_encontradas: stats.errores + stats.conflictos + stats.dlq,
-                    discrepancias_resueltas: stats.aplicados,
-                    iniciado_por: 'SISTEMA'
-                }
-            ];
-            res.json(historial);
+        res.json(historial);
     } catch (error) {
-        console.error("Error obteniendo historial: ", error);
+        console.error("Error getHistorial:", error);
         res.status(500).json({ error: error.message });
-    }
-    finally {
-        if (connMysql) await connMysql.end();
+    } finally {
+        if (conexOra) await conexOra.close();
     }
 };
 
 //Ejecutar reconciliacion
 const ejecutarReconciliacion = async (req, res) => {
-    let connOra = null;
-    let connMysql = null;
+    let conexOra = null;
     try {
-        connOra = await getOracleConnection();
-        connMysql = await getMySQLConnection();
+        conexOra = await getOracleConnection();
 
-        const discrepancias = [];
-        let tablasRevisadas = 0;
+        const sql = `
+            INSERT INTO rutasur.acciones_operador
+                (usuario_web, tipo_accion)
+            VALUES
+                (:usuario, 'RECONCILIAR')
+            RETURNING id_accion INTO :id_accion
+        `;
 
-        for(const tabla of MAPEO_TABLAS){
-            tablasRevisadas++;
+        const binds = {
+            usuario: 'dashboard_web',
+            id_accion: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER }
+        };
 
-            //Contar registros de Oracle
-            let totalOra =0;
-            try {
-                const resultOra = await connOra.execute(`
-                    SELECT COUNT(*) AS total FROM ${tabla.oracle}
-                    `);
-                    totalOra = resultOra.rows[0].TOTAL ?? resultOra.rows[0].total ?? 0;
-            } catch (e) {
-                console.error(`Error al contar en Oracle en la tabla ${tabla.oracle}`, e.message);
-                discrepancias.push({
-                    tabla: tabla.oracle,
-                    tipo: 'ERROR_CONSULTA',
-                    detalle: e.message
-                });
-            }
-
-            //Contar registros de MySQL
-            let totalMysql =0;
-            try {
-                const [rowsMysql] = await connMysql.execute(`
-                    SELECT COUNT(*) AS total FROM ${tabla.mysql}
-                    `);
-                    totalMysql = rowsMysql[0].total || 0;
-            } catch (e) {
-                console.error(`Error al contar en MySQL en la tabla ${tabla.mysql}`, e.message);
-                discrepancias.push({
-                    tabla: tabla.mysql,
-                    tipo: 'ERROR_CONSULTA',
-                    detalle: e.message
-                });
-                continue;
-            }
-
-            //Comparar conteo
-            if (totalOra !== totalMysql) {
-                discrepancias.push({
-                    tabla: `${tabla.oracle} <-> ${tabla.mysql}`,
-                    tipo: 'DIFERENCIA_CONTEO',
-                    oracle: totalOra,
-                    mysql: totalMysql,
-                    diferencia: totalOra-totalMysql
-                });
-            }
-        }
-
-        //Revisar eventos pendientes
-        let pendientesMysql = 0;
-        try {
-            const [rowsPend] = await connMysql.execute(`SELECT COUNT(*) AS total FROM bitacora_replicacion WHERE estado_replicacion = 'PENDIENTE'`);
-            pendientesMysql = rowsPend[0].total || 0;
-        } catch (e) {
-            console.error("Erro revisando registros pendientes MySQL: ", e.message);
-        }
-
-        let pendientesOra = 0;
-        try {
-            const resultPend = await connOra.execute(`SELECT COUNT(*) AS total FROM rutasur.bitacora_replicacion WHERE estado_replicacion = 'PENDIENTE'`);
-            pendientesOra = resultPend.rows[0].TOTAL|| 0;
-        } catch (e) {
-            console.error("Erro revisando registros pendientes Oracle: ", e.message);
-        }
-
-        //Respuesta
-        const totalDiscrepancias = discrepancias.length;
-        const exitoso = totalDiscrepancias === 0;
+        const result = await conexOra.execute(sql, binds, { autoCommit: true });
+        const idAccion = result.outBinds.id_accion[0];
 
         res.json({
-            success: exitoso,
-            message: exitoso ? `Reconciliacion ejecutada correctamente. ${tablasRevisadas} tablas revisadas, 0 discrepancias.` : `Reconciliacion completada con ${totalDiscrepancias} discrepancias encontradas.`,
-            tablas_revisadas: tablasRevisadas,
-            discrepancias_encontradas: totalDiscrepancias,
-            pendientes_oracle: pendientesOra,
-            pendientes_mysql: pendientesMysql,
-            timestamp: new Date().toISOString()
+            success: true,
+            id_accion: idAccion,
+            message: `Reconciliación encolada (ID ${idAccion}). Se ejecutará en ~30 segundos.`
         });
+
     } catch (error) {
-        console.error("Error en reconciliacion: ", error);
-        res.status(500).json({ error: error.message });
-    }
-    finally {
-        if (connOra) await connOra.close();
-        if (connMysql) await connMysql.end();
+        console.error("Error ejecutarReconciliacion:", error);
+        res.status(500).json({ success: false, error: error.message });
+    } finally {
+        if (conexOra) await conexOra.close();
     }
 };
 

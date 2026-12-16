@@ -1,19 +1,8 @@
 import React, { useState, useEffect, useActionState } from 'react';
 import { AlertTriangle, CheckCircle, ArrowLeftRight, XCircle, RefreshCw } from 'lucide-react';
 import { maskJSONData } from './utils/masking';
-import { fetchConflictos, resolverConflicto } from './services/api';
+import { fetchConflictos, resolverConflicto, fetchEstadoAccion } from './services/api';
 import { tienePermiso } from './utils/permisos';
-
-//Datos simulados
-const conflictosRespaldo = [
-    {
-        id_evento: 'a1b2c3d4-0001-4000-8000-000000000001',
-        tabla_afectada: 'clientes_flota / cliente_renta',
-        fecha_hora_utc: '2026-11-20T14:30:00Z',
-        datos_oracle: { id_cliente: 101, nombre_completo: 'Luis Fernando Andino Reyes', num_documento: '0801198809876', telefono: '+504 9712-3344', correo: 'luis.andino@correo.hn' },
-        datos_mysql: { cliente_id: 202, nombre_cliente: 'Luis F. Andino R.', documento: '0801198809876', telefono_contacto: '+504 9712-3344', email: 'luis.andino@correo.hn' }
-    }
-];
 
 export default function Conflictos({ rol }) {
     const puedeResolver = tienePermiso(rol, 'resolverConflicto');
@@ -56,11 +45,11 @@ export default function Conflictos({ rol }) {
 
     const handleSelectConflicto = (conflicto) => {
         setConflictoSelect(conflicto);
-        setAutoRefresh(false); // pausar auto-refresh
+        setAutoRefresh(false); //pausar auto-refresh
     };
     const handleVolver = () => {
         setConflictoSelect(null);
-        setAutoRefresh(true); // reanudar auto-refresh
+        setAutoRefresh(true); //reanudar auto-refresh
     };
 
     //Funcion para iniciar la resolucion
@@ -68,13 +57,42 @@ export default function Conflictos({ rol }) {
         if (!puedeResolver) return;
         try {
             const res = await resolverConflicto(idEvent, ganador, datosManuales);
-            alert(res.message || `Conflicto ${idEvent} resuelto, Ganador: ${ganador}`);
-            setConflictoSelect(null);
-            setModoEdit(false);
-            setAutoRefresh(true); // reanudar auto-refresh
-            cargarConflictos();
+            const idAccion = res.id_accion;
+
+            alert(`Conflicto encolado (ID ${idAccion}). Esperando procesamiento...`);
+
+            let intentos = 0;
+            const interval = setInterval(async () => {
+                try {
+                    const estado = await fetchEstadoAccion(idAccion);
+                    if (estado.estado === 'HECHA') {
+                        clearInterval(interval);
+                        alert(`Conflicto resuelto: ${estado.resultado || 'OK'}`);
+                        setConflictoSelect(null);
+                        setModoEdit(false);
+                        setAutoRefresh(true);
+                        cargarConflictos();
+                    } else if (estado.estado === 'ERROR') {
+                        clearInterval(interval);
+                        const mensaje = estado.resultado || 'Error desconocido';
+                        alert(`ERROR al procesar la accion:\n\n${mensaje}\n\nSugerencia: intenta con "Gana MySQL" si el dato de Oracle parece invalido.`);
+                        setConflictoSelect(null);
+                        setModoEdit(false);
+                        setAutoRefresh(true);
+                        cargarConflictos();
+                    }
+                } catch (err) {
+                    console.error('Error consultando estado:', err);
+                }
+                intentos++;
+                if (intentos > 12) {
+                    clearInterval(interval);
+                    alert('Tiempo de espera agotado. El job puede seguir procesando.');
+                }
+            }, 5000);
+
         } catch (err) {
-            alert(`Error al resolver: ${err.message}`);
+            alert(`Error al encolar: ${err.message}`);
         }
     };
 
@@ -129,20 +147,24 @@ export default function Conflictos({ rol }) {
                             </thead>
                             <tbody className="bg-gray-50 text-gray-600 text-sm">
                                 {conflictos.map((conflicto) => (
-                                    <tr key={conflicto.id_evento} className="border-b text-sm hover:bg-gray-50">
-                                        <td className="px-4 py-3 font-mono text-xs">{conflicto.id_evento}</td>
+                                    <tr key={conflicto.id_conflicto} className="border-b text-sm hover:bg-gray-50">
+                                        <td className="px-4 py-3 font-mono text-xs">{conflicto.id_conflicto}</td>
                                         <td className="px-4 py-3 font-semibold text-xs">{conflicto.tabla_afectada}</td>
                                         <td className="px-4 py-3">{new Date(conflicto.fecha_hora_utc).toLocaleString()}</td>
                                         <td className="px-4 py-3"><span className={`px-2 py-1 rounded text-xs font-bold ${conflicto.motor === 'ORACLE' ? 'bg-indigo-100 text-indigo-700' : 'bg-orange-100 text-orange-700'}`}>
                                             {conflicto.motor}
                                         </span></td>
                                         <td className="px-4 py-3 text-center">
-                                            <button
-                                                onClick={() => handleSelectConflicto(conflicto)}
-                                                className="bg-blue-600 text-white px-3 py-1 text-xs font-bold hover:bg-blue-700 flex items-center gap-1 mx-auto"
-                                            >
-                                                <ArrowLeftRight size={14} /> Ver Detalle
-                                            </button>
+                                            {conflicto.acciones_pendientes > 0 ? (
+                                                <span className="text-xs font-semibold text-yellow-600">Encolado</span>
+                                            ) : (
+                                                <button
+                                                    onClick={() => handleSelectConflicto(conflicto)}
+                                                    className="bg-blue-600 text-white px-3 py-1 text-xs font-bold hover:bg-blue-700 flex items-center gap-1 mx-auto"
+                                                >
+                                                    <ArrowLeftRight size={14} /> Ver Detalle
+                                                </button>
+                                            )}
                                         </td>
                                     </tr>
                                 ))}
@@ -158,7 +180,7 @@ export default function Conflictos({ rol }) {
                     <div className="flex items-center justify-between mb-6 border-b pb-4">
                         <div>
                             <h2 className="text-xl font-bold text-gray-800"> Conflicto en: {conflictoSelect.tabla_afectada}</h2>
-                            <p className="text-sm text-gray-500 font-mono">ID: {conflictoSelect.id_evento}</p>
+                            <p className="text-sm text-gray-500 font-mono">ID: {conflictoSelect.id_conflicto}</p>
                         </div>
                         <button onClick={() => handleVolver()} className="text-gray-500 hover:text-gray-800 text-sm font-semibold"> &larr;Volver a la lista
                         </button>
@@ -178,7 +200,7 @@ export default function Conflictos({ rol }) {
                                 <>
                                     <div className="p-3 border-t border-indigo-200 bg-white">
                                         <button
-                                            onClick={() => handleResolver(conflictoSelect.id_evento, 'ORACLE')}
+                                            onClick={() => handleResolver(conflictoSelect.id_conflicto, 'ORACLE')}
                                             className="w-full bg-indigo-600 text-white py-2 rounded-lg font-bold hover:bg-indigo-700 flex justify-center items-center gap-2"
                                         >
                                             <CheckCircle size={18} /> Elegir Version Oracle
@@ -205,7 +227,7 @@ export default function Conflictos({ rol }) {
                                 <>
                                     <div className="p-3 border-t border-orange-200 bg-white">
                                         <button
-                                            onClick={() => handleResolver(conflictoSelect.id_evento, 'MYSQL')}
+                                            onClick={() => handleResolver(conflictoSelect.id_conflicto, 'MYSQL')}
                                             className="w-full bg-orange-500 text-white py-2 rounded-lg font-bold hover:bg-orange-600 flex justify-center items-center gap-2"
                                         >
                                             <CheckCircle size={18} /> Elegir version MySQL
@@ -257,7 +279,7 @@ export default function Conflictos({ rol }) {
                                     Cancelar
                                 </button>
                                 <button
-                                    onClick={() => handleResolver(conflictoSelect.id_evento, 'MANUAL', datosEdit)}
+                                    onClick={() => handleResolver(conflictoSelect.id_conflicto, 'MANUAL', datosEdit)}
                                     className="px-4 py-2 text-sm font-bold text-white bg-green-600 hover:bg-green-700 rounded-lg flex items-center gap-2"
                                 >
                                     <CheckCircle size={16} /> Guardar Resolucion Manual

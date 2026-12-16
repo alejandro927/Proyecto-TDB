@@ -58,11 +58,11 @@ export const fetchDetalleConflictos = async (idEvento) => {
 };
 
 //Resolver conflicto manualmente
-export const resolverConflicto = async (idEvento, ganador, datosEditados = null) => {
+export const resolverConflicto = async (idConflicto, ganador, datosEditados = null) => {
     const data = await peticionFetch('/conflictos/resolver', {
         method: 'POST',
         body: JSON.stringify({
-            id_evento: idEvento,
+            id_conflicto: idConflicto,
             ganador: ganador,
             datos_editados: datosEditados
         })
@@ -104,4 +104,8 @@ export const login = async (username, password) => {
         method: 'POST',
         body: JSON.stringify({ username, password })
     });
+};
+
+export const fetchEstadoAccion = async (idAccion) => {
+    return await peticionFetch(`/acciones/${idAccion}`);
 };

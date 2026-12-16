@@ -48,16 +48,41 @@ export default function DLQ({rol}) {
 
     // Reprocesar un evento
     const handleReprocesar = async (id_evento) => {
-        if(!puedeReprocesar) return;
+        if (!puedeReprocesar) return;
         setProcesando(true);
         try {
-            await reprocesarDLQ(id_evento);
-            alert(`Evento ${id_evento} ha sido encolado para reprocesar.`);
-            setEventoSelect(null);
-            cargarDlq();
+            const res = await reprocesarDLQ(id_evento);
+            if (res.success && res.id_accion) {
+                alert(`Evento encolado (ID ${res.id_accion}). Esperando...`);
+                
+                let intentos = 0;
+                const interval = setInterval(async () => {
+                    try {
+                        const estado = await fetchEstadoAccion(res.id_accion);
+                        if (estado.estado === 'HECHA') {
+                            clearInterval(interval);
+                            alert(`${estado.resultado || 'Reprocesado'}`);
+                            setEventoSelect(null);
+                            cargarDlq();
+                            setProcesando(false);
+                        } else if (estado.estado === 'ERROR') {
+                            clearInterval(interval);
+                            alert(`Error: ${estado.resultado}`);
+                            setProcesando(false);
+                        }
+                    } catch (err) {
+                        console.error('Error consultando estado:', err);
+                    }
+                    intentos++;
+                    if (intentos > 12) {
+                        clearInterval(interval);
+                        alert('Tiempo de espera agotado.');
+                        setProcesando(false);
+                    }
+                }, 5000);
+            }
         } catch (err) {
-            alert(`Error al reprocesar: ${err.message}`);
-        } finally {
+            alert(`Error al encolar: ${err.message}`);
             setProcesando(false);
         }
     };

@@ -1,22 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { RefreshCw, CheckCircle, XCircle, Clock, Download } from 'lucide-react';
-import { fetchHistorialReconciliacion, iniciarReconciliacion } from './services/api';
+import { fetchHistorialReconciliacion, iniciarReconciliacion, fetchEstadoAccion } from './services/api';
 import { tienePermiso } from './utils/permisos';
 import { exportarCSV } from './utils/exportCsv';
-
-//Datos simulados
-const historialRespaldo = [
-    {
-        id_reconciliacion: 105,
-        fecha_inicio: '2026-11-20T20:00:00Z',
-        fecha_fin: '2026-11-20T20:05:30Z',
-        estado: 'EXITOSO',
-        tablas_revisadas: 10,
-        discrepancias_encontradas: 2,
-        discrepancias_resueltas: 2,
-        iniciado_por: 'OPERADOR'
-    }
-];
 
 export default function Reconciliacion({ rol }) {
     const puedeReconciliar = tienePermiso(rol, 'ejecutarReconciliacion');
@@ -57,13 +43,37 @@ export default function Reconciliacion({ rol }) {
         if (!puedeReconciliar) return;
         setEjecutando(true);
         try {
-            await iniciarReconciliacion();
-            alert('Reconciliacion finalizada. Actualizando historial...');
-            await cargarHistorial();
+            const res = await iniciarReconciliacion();
+            if (res.success && res.id_accion) {
+                alert(`Reconciliación encolada (ID ${res.id_accion}). Esperando...`);
+                
+                let intentos = 0;
+                const interval = setInterval(async () => {
+                    try {
+                        const estado = await fetchEstadoAccion(res.id_accion);
+                        if (estado.estado === 'HECHA') {
+                            clearInterval(interval);
+                            alert(`${estado.resultado || 'Reconciliación completada'}`);
+                            await cargarHistorial();
+                            setEjecutando(false);
+                        } else if (estado.estado === 'ERROR') {
+                            clearInterval(interval);
+                            alert(`Error: ${estado.resultado} || 'Error desconocido'`);
+                            setEjecutando(false);
+                        }
+                    } catch (err) {
+                        console.error('Error consultando estado:', err);
+                    }
+                    intentos++;
+                    if (intentos > 24) {
+                        clearInterval(interval);
+                        alert('Tiempo de espera agotado.');
+                        setEjecutando(false);
+                    }
+                }, 5000);
+            }
         } catch (err) {
-            alert(`Error al ejecutar la reconciliacion: ${err.message}`);
-        }
-        finally {
+            alert(`Error al encolar: ${err.message}`);
             setEjecutando(false);
         }
     };

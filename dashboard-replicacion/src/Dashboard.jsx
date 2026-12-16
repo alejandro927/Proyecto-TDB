@@ -98,18 +98,37 @@ export default function Dashboard({ rol }) {
     if (!puedeReprocesar && !puedeResolver) return;
     try {
       const res = await enviarComando(accion, idEvento);
-      if (res.success) {
-        alert(res.message);
-        const data = await fetchEventos({
-          tabla: filtroTabla, estado: filtroEstado, origen: filtroOrigen
-        });
-        setEventos(Array.isArray(data) ? data : []);
+      if (res.success && res.id_accion) {
+        alert(`Acción encolada (ID ${res.id_accion}). Esperando procesamiento...`);
+
+        let intentos = 0;
+        const interval = setInterval(async () => {
+          try {
+            const estado = await fetchEstadoAccion(res.id_accion);
+            if (estado.estado === 'HECHA') {
+              clearInterval(interval);
+              alert(`${estado.resultado || 'Acción completada'}`);
+              const data = await fetchEventos({ tabla: filtroTabla, estado: filtroEstado, origen: filtroOrigen });
+              setEventos(Array.isArray(data) ? data : []);
+            } else if (estado.estado === 'ERROR') {
+              clearInterval(interval);
+              alert(`Error: ${estado.resultado || 'Error desconocido'}`);
+            }
+          } catch (err) {
+            console.error('Error consultando estado:', err);
+          }
+          intentos++;
+          if (intentos > 12) {
+            clearInterval(interval);
+            alert('Tiempo de espera agotado.');
+          }
+        }, 5000);
       } else {
-        alert('Error al ejecutar la accion: ' + res.message);
+        alert('Error al encolar: ' + (res.message || 'Sin respuesta'));
       }
     } catch (error) {
-      console.error('Error al ejecutar accion:', error);
-      alert("Error de conexion con backend");
+      console.error('Error al encolar acción:', error);
+      alert('Error de conexión con backend');
     }
   };
 
@@ -152,13 +171,18 @@ export default function Dashboard({ rol }) {
     return (indicadores?.ultimaSincronizacionPorTabla || [])
       .slice(0, 10)
       .map((item) => {
-        const min = item.ultima
+        const diffMin = item.ultima
           ? Math.round((Date.now() - new Date(item.ultima).getTime()) / 60000)
           : 0;
+          let etiqueta;
+          if(diffMin < 60) etiqueta = `${diffMin} min`;
+          else if (diffMin < 1440) etiqueta = `${Math.round(diffMin / 60)} h`;
+          else etiqueta = `${Math.round(diffMin / 1440)} d`;
         return {
           tabla: item.tabla,
           direccion: item.direccion,
-          minutos: min
+          minutos: diffMin,
+          etiqueta: etiqueta
         };
       });
   }, [indicadores]);
@@ -198,17 +222,24 @@ export default function Dashboard({ rol }) {
 
         {/* Gráfica 1 */}
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
-          <h3 className="font-semibold text-gray-700 mb-4">Eventos Procesados por Minuto</h3>
+          <h3 className="font-semibold text-gray-700 mb-4">Eventos Procesados por Dia (ultimos 7 dias)</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={
                 (indicadores?.eventosPorMinuto && indicadores.eventosPorMinuto.length > 0)
                   ? indicadores.eventosPorMinuto
-                  : [{ hora: '--', eventos: 0, errores: 0 }]
+                  : [{ dia: '--', eventos: 0, errores: 0 }]
               }>
                 <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="hora" />
-                <YAxis />
+                <XAxis 
+                  dataKey="dia" 
+                  tickFormatter={(valor) => {
+                      if (valor === '--') return '--';
+                      const [anio, mes, dia] = valor.split('-');
+                      const meses = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+                      return `${dia} ${meses[parseInt(mes) - 1]}`;
+                  }}
+              />
                 <Tooltip />
                 <Line type="monotone" dataKey="eventos" stroke="#3b82f6" name="Eventos OK" />
                 <Line type="monotone" dataKey="errores" stroke="#ef4444" name="Errores" />
@@ -266,7 +297,7 @@ export default function Dashboard({ rol }) {
 
         {/* Gráfica 4 */}
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
-          <h3 className="font-semibold text-gray-700 mb-4">Última Sincronización por Tabla (minutos hace)</h3>
+          <h3 className="font-semibold text-gray-700 mb-4">Última Sincronización por Tabla</h3>
           <div className="h-64">
             {(dataUltSinc && dataUltSinc.length > 0) ? (
               <ResponsiveContainer width="100%" height="100%">
@@ -274,7 +305,7 @@ export default function Dashboard({ rol }) {
                   <CartesianGrid strokeDasharray="3 3" />
                   <XAxis dataKey="tabla" angle={-30} textAnchor="end" height={70} interval={0} />
                   <YAxis />
-                  <Tooltip />
+                  <Tooltip formatter={(value, name, props) => [props.payload.etiqueta, 'Hace']} />
                   <Bar dataKey="minutos" fill="#10b981" />
                 </BarChart>
               </ResponsiveContainer>
@@ -331,11 +362,13 @@ export default function Dashboard({ rol }) {
                 >
                   <option value="">Todos</option>
                   <option value="PENDIENTE">PENDIENTE</option>
+                  <option value="EN_PROCESO">EN_PROCESO</option>
                   <option value="APLICADO">APLICADO</option>
                   <option value="CONFLICTO">CONFLICTO</option>
                   <option value="DLQ">DLQ</option>
                   <option value="ERROR">ERROR</option>
                   <option value="DESCARTADO">DESCARTADO</option>
+                  <option value="ENCOLADO">ENCOLADO</option>
                 </select>
               </div>
               <div>
@@ -384,7 +417,7 @@ export default function Dashboard({ rol }) {
                   const tabla = ev.TABLA_AFECTADA || ev.tabla_afectada;
                   const origen = ev.NODO_ORIGEN || ev.nodo_origen;
                   const operacion = ev.TIPO_OPERACION || ev.tipo_operacion;
-                  const estado = ev.ESTADO_REPLICACION || ev.estado_replicacion;
+                  const estado = ev.estado_visual || ev.ESTADO_REPLICACION || ev.estado_replicacion;
                   const fecha = ev.FECHA_HORA_UTC || ev.fecha_hora_utc;
 
                   return (
@@ -399,7 +432,9 @@ export default function Dashboard({ rol }) {
                             estado === 'CONFLICTO' ? 'bg-yellow-100 text-yellow-700' :
                               estado === 'ERROR' ? 'bg-orange-100 text-orange-700' :
                                 estado === 'DESCARTADO' ? 'bg-gray-200 text-gray-700' :
-                                  'bg-gray-100 text-gray-700'
+                                  estado === 'ENCOLADO' ? 'bg-yellow-100 text-yellow-700' :
+                                    estado === 'EN_PROCESO' ? 'bg-blue-100 text-blue-700' :
+                                      'bg-gray-100 text-gray-700'
                           }`}>
                           {estado}
                         </span>

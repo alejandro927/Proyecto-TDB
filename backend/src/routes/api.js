@@ -10,6 +10,7 @@ const authController = require('../controllers/auth');
 //Rutas de consulta
 router.get('/indicadores', dashboardController.getIndicadores);
 router.get('/eventos', dashboardController.getEventos);
+router.get('/acciones/:id', dashboardController.getEstadoAccion);
 
 //Comandos generales
 router.post('/comando', dashboardController.enviarComando);
