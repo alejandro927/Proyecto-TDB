@@ -537,8 +537,15 @@ CREATE OR REPLACE PACKAGE BODY pkg_replicacion AS
       WHEN 'TEXTO' THEN
         v_largo := CASE WHEN a_mysql THEN p_m.largo_mysql ELSE p_m.largo_oracle END;
         r.v := SUBSTR(p_txt, 1, v_largo);
-        IF LENGTH(p_txt) > v_largo THEN
-          aviso(r.v, 'Texto truncado de ' || LENGTH(p_txt) || ' a ' || v_largo || ' caracteres');
+        -- En Oracle el largo de las columnas se mide en bytes y una letra con
+        -- tilde ocupa 2: se recorta hasta que quepa
+        IF NOT a_mysql THEN
+          WHILE LENGTHB(r.v) > v_largo LOOP
+            r.v := SUBSTR(r.v, 1, LENGTH(r.v) - 1);
+          END LOOP;
+        END IF;
+        IF LENGTH(r.v) < LENGTH(p_txt) THEN
+          aviso(r.v, 'Texto truncado de ' || LENGTH(p_txt) || ' a ' || LENGTH(r.v) || ' caracteres');
         END IF;
 
       WHEN 'BOOL' THEN
