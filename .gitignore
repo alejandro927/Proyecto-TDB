@@ -68,3 +68,6 @@ desktop.ini
 *.swp
 # Archivos temporales de Word/Excel abiertos
 ~$*
+*.ppk
+*password*
+*clave*
