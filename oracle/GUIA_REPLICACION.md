@@ -243,6 +243,29 @@ DROP TABLE mapeo_replicacion PURGE;
 
 ---
 
+## Paso 4b — Tabla de conflictos (`14_conflictos.sql`)
+
+**Qué hace:** crea `conflictos_replicacion`. Cada conflicto queda con las dos
+versiones del registro (`version_origen`: JSON del evento; `version_destino`:
+fila del destino antes de resolver), el tipo, la regla aplicada, el
+resultado y el estado (`PENDIENTE` o `RESUELTO`). Lo llena
+`pkg_replicacion`; el dashboard solo lo lee.
+
+**Orden:** va **antes** del 11. El package escribe en esta tabla y no compila
+si no existe.
+
+```sql
+-- sesión de RUTASUR
+@/tmp/14_conflictos.sql
+```
+
+**Prueba:** el último `SELECT` devuelve `CONFLICTOS_REPLICACION`.
+
+**Deshacer:** `DROP TABLE conflictos_replicacion PURGE;` (antes, reinstalar un
+11 que no la use).
+
+---
+
 ## Paso 5 — Motor de replicación (`11_pkg_replicacion.sql`)
 
 **Qué hace `PKG_REPLICACION`:**
@@ -252,9 +275,10 @@ DROP TABLE mapeo_replicacion PURGE;
    antigua primero), las reserva con `FOR UPDATE SKIP LOCKED` y las aplica en MySQL.
 3. **Recepción:** lee la bitácora de MySQL por el link, reserva cada evento con
    un `UPDATE` condicionado al estado leído y lo aplica en Oracle.
-4. Por cada evento: revisa `eventos_aplicados` (idempotencia), lee versión y
-   `eliminado` del destino, decide si hay conflicto, transforma **solo las
-   columnas modificadas** y ejecuta el `INSERT`/`UPDATE` con binds.
+4. Por cada evento: revisa `eventos_aplicados` (idempotencia), lee versión,
+   `eliminado` y `fecha_ultima_mod_utc` del destino, decide si hay conflicto,
+   transforma **solo las columnas modificadas** y ejecuta el `INSERT`/`UPDATE`
+   con binds.
 5. Confirma primero en el destino y después marca el evento en el origen
    (commits separados: el gateway no deja modificar las dos bases en una misma
    transacción).
@@ -262,18 +286,51 @@ DROP TABLE mapeo_replicacion PURGE;
    por registro. Un evento espera si hay un evento anterior del mismo registro
    (tabla + `id_registro`) en `PENDIENTE`, `ERROR` o `EN_PROCESO`. Esperar no
    suma intentos. Un evento en `DLQ` no bloquea.
+7. **Transacción como unidad** (los dos sentidos): todos los eventos de una
+   transacción se aplican en el destino y se confirman con **un solo COMMIT**,
+   o no se aplica ninguno. Si un evento falla, se deshace todo lo de esa
+   transacción en el destino. El evento que falló suma un intento y los
+   demás esperan con él, sin sumar. En el quinto fallo, la transacción
+   entera va a la DLQ.
 
 | Situación | Resultado |
 |---|---|
 | Aplicado bien | `APLICADO` + fila en `eventos_aplicados` |
 | Evento ya aplicado antes | `APLICADO` (no se repite) |
-| INSERT de algo que ya existe | `CONFLICTO` DUPLICIDAD |
-| UPDATE con versión distinta en destino | `CONFLICTO` CONCURRENTE |
+| INSERT de algo que ya existe con otra versión | `CONFLICTO` DUPLICIDAD (`PENDIENTE_MANUAL`) |
+| INSERT de carga inicial (`id_transaccion` `ci-...`) de algo que ya existe | `APLICADO` ("Carga inicial: el registro ya existía") |
+| Valor que no se puede transformar (dominio) | `CONFLICTO` DOMINIO (`PENDIENTE_MANUAL`), sin reintentos |
+| El destino rechaza el cambio por una regla de negocio (`SIGNAL` en MySQL, -20200 a -20299 en Oracle) | `CONFLICTO` REGLA_NEGOCIO (`RECHAZADO`), sin reintentos |
 | UPDATE sobre registro eliminado | `CONFLICTO` ELIMINACION (no se recrea) |
 | DELETE | borrado lógico (`eliminado`) |
-| Error (link caído, registro aún no existe…) | `ERROR`, reintento en 5, 15, 45, 135 s |
-| quinto fallo | `DLQ` |
-| Evento anterior del mismo registro sin aplicar | espera sin sumar intento (envío: `ERROR` "Espera a un evento anterior del mismo registro"; recepción: sigue `PENDIENTE`) |
+| Cambio concurrente | según la política de la tabla (abajo) |
+| MySQL no responde (ORA-28500, ORA-02063, ORA-03113…) | se libera la reserva **sin sumar intento**; log `CONEXION` "Envío detenido…" / "Recepción detenida…"; la siguiente corrida reintenta |
+| Otro error (registro aún no existe…) | `ERROR`, reintento en 5, 15, 45, 135 s |
+| Quinto fallo | `DLQ` (con toda su transacción) |
+| Evento anterior del mismo registro sin aplicar | espera sin sumar intento |
+
+**Política de conflictos por tabla** (enunciado, "Resolución de conflictos"):
+
+| Tablas | Política | Qué pasa |
+|---|---|---|
+| `sucursal`, `modelo_vehiculo`, `servicio_renta` | Gana Oracle | Envío: se aplica la fila completa en MySQL. Recepción: el cambio de MySQL se rechaza y queda en `conflictos_replicacion` (`RECHAZADO`, `RESUELTO`) |
+| `vehiculo`, `ubicacion_vehiculo` | Último en escribir gana | Gana la `fecha_ultima_mod_utc` más reciente; empate gana Oracle. En `vehiculo` el kilometraje queda en el **mayor** de los dos, gane quien gane |
+| `cliente_renta` | Fusión por columna | Cada columna modificada se aplica si en destino sigue igual al "antes" del evento; si cambió en destino, gana el más reciente. Versión = la mayor |
+| `contrato_renta` | Gana el confirmado primero | El cambio más antiguo gana; el otro queda `CONFLICTO` `PENDIENTE_MANUAL` para resolver desde el dashboard. Lo mismo con dos reservas del mismo vehículo en fechas que se cruzan (`DOBLE_RESERVA`) |
+| `factura`, `detalle_factura`, `traslado_vehiculo` | Solo inserción | UPDATE o DELETE recibido: `CONFLICTO` `SOLO_INSERCION`, rechazado (salvo que sea de la misma transacción que insertó el registro) |
+| `contrato_renta` (además) | Contrato cerrado | Cambio recibido sobre un contrato `FINALIZADO` o `CANCELADO` en destino: `CONFLICTO` `ESTADO_CERRADO`, rechazado |
+
+- Todo conflicto queda en `conflictos_replicacion` (paso 4b) y en
+  `log_replicacion` (`ADVERTENCIA` / `CONFLICTO`).
+- Las fechas se comparan **al segundo**. El gateway entrega
+  `DATETIME(6)` de MySQL como `DATE`, sin fracciones: el motor la lee en una
+  variable `DATE` (leerla en `TIMESTAMP` da **ORA-28528**). Las dos están en
+  UTC; depende de que los relojes de las dos VMs estén sincronizados.
+- Misma versión en origen y destino no siempre es el mismo cambio: solo con
+  la misma versión **y** la misma fecha se da por ya aplicado.
+
+**Orden de instalación:** 14 (paso 4b), 15 y 16 (pasos 9 y 10) van antes
+del 11: el package usa sus tablas y no compila sin ellas.
 
 ```sql
 -- sesión de REPLICADOR (ver "Cómo conectarse")
@@ -486,15 +543,15 @@ a `DLQ` cuando la recepción siga corriendo.
 > subió y el siguiente id par fue 10000. Después de la demo hay que reiniciar
 > el `AUTO_INCREMENT` en MySQL (lo hace el `04` del lado de MySQL).
 
-**6.5 Conflictos.** El motor revisa el conflicto antes de transformar. Un
-evento en `CONFLICTO` no toca la fila de destino, no se registra en
-`eventos_aplicados` y es un estado final: no se reintenta ni bloquea a los
-siguientes. En `rutasur.log_replicacion` queda una fila `ADVERTENCIA` /
-`CONFLICTO`.
+**6.5 Conflictos** (política en el paso 5). El motor revisa el conflicto antes
+de transformar. Un evento en `CONFLICTO` no toca la fila de destino, no se
+registra en `eventos_aplicados` y es un estado final: no se reintenta ni
+bloquea a los siguientes. En `rutasur.log_replicacion` queda una fila
+`ADVERTENCIA` / `CONFLICTO`.
 
-- **Caso 1, concurrente** (pendiente, con FlotaMax): cambiar el mismo registro
-  en las dos bases antes de correr los procesos. El que llega segundo encuentra
-  otra versión en destino y queda en `CONFLICTO`.
+- **Caso 1, concurrente:** el mismo registro cambia en las dos bases antes de
+  correr los procesos. Gana el cambio más reciente. Se usa la sucursal /
+  centro 14 (de la 6.4).
 - **Caso 2, eliminación:** un `UPDATE` sobre un registro que en destino ya está
   eliminado. Se usa el servicio 41 (eliminado en la 6.7 A).
 - **Caso 3, duplicidad:** un `INSERT` de un registro que ya existe en destino
@@ -567,6 +624,47 @@ Resultado del 2026-12-14:
 - Queda a propósito una diferencia en el servicio 41: en Oracle 620 HNL,
   versión 4, eliminado `S`; en MySQL versión 3. Gana la eliminación, así que no
   se corrige (ver la regla de reconciliación en "Pendiente").
+
+**Caso 1, concurrente.** Primero cambia Oracle (T1) y al menos un minuto
+después MySQL (T2). Debe ganar MySQL, y las dos bases deben quedar con su
+cambio.
+
+```sql
+-- como RUTASUR (T1)
+UPDATE sucursal SET nombre_sucursal = 'Prueba concurrente Oracle' WHERE id_sucursal = 14;
+COMMIT;
+-- en MySQL, con el usuario de la aplicación (no repl_mysql), un minuto después (T2)
+UPDATE centros_operacion SET capacidad_maxima = 20 WHERE centro_id = 14;
+-- como REPLICADOR
+EXEC pkg_replicacion.procesar_envio('MANUAL')
+EXEC pkg_replicacion.procesar_recepcion('MANUAL')
+```
+
+Resultado del 2026-12-15 (fechas en UTC):
+
+| Momento | Oracle (`sucursal` 14) | MySQL (`centros_operacion` 14) |
+|---|---|---|
+| Antes | Prueba recepcion 6.4b, 12, versión 1 | igual |
+| Después de los dos cambios | Prueba concurrente Oracle, 12, versión 2, 17:58:14 (T1) | Prueba recepcion 6.4b, 20, versión 2, 18:05:09 (T2) |
+| Envío (orden 81 de Oracle) | `CONFLICTO`: "CONCURRENTE resuelto: gana destino (origen 17:58:14, destino 18:05:09)" | sin cambio |
+| Recepción (orden 12 de MySQL) | `APLICADO`: "CONCURRENTE resuelto: gana origen (origen 18:05:09, destino 17:58:14)" | — |
+| Final | Prueba recepcion 6.4b, 20, versión 2, 18:05:09.213503 | Prueba recepcion 6.4b, 20, versión 2, 18:05:09 |
+
+- Las dos versiones estaban en 2: el motor lo detectó como concurrente porque
+  las fechas eran distintas.
+- La recepción aplicó la fila completa de MySQL: el nombre volvió a "Prueba
+  recepcion 6.4b" en Oracle. Con solo las columnas modificadas, Oracle se
+  habría quedado con el nombre que perdió.
+- Log: dos `ADVERTENCIA` `CONFLICTO` (id 102 en el envío y 105 en la
+  recepción) y sus `LOTE` (103: "Envío: 0 aplicados, 1 conflictos"; 106:
+  "Recepción: 1 aplicados, …").
+- El evento de MySQL está en `eventos_aplicados` de Oracle. El de Oracle no
+  está en el de MySQL.
+- Anti-eco: la bitácora de MySQL quedó en 6 y la de Oracle en 12, antes y
+  después.
+- Segunda corrida: las dos filas no cambian.
+- `DESC "centros_operacion"@flotamax` muestra `fecha_ultima_mod_utc` como
+  `DATE`: por eso la comparación se hace al segundo.
 
 **6.6 Reintentos y DLQ** (evento falso que apunta a un registro que no existe):
 
@@ -704,6 +802,15 @@ UPDATE rutasur.bitacora_replicacion SET intentos_replicacion = 4
 COMMIT;
 ```
 
+> **Nota (desde la 6.9):** el evento falso con `"abc"` ya no se reintenta: un
+> valor que no se puede transformar ahora es conflicto `DOMINIO` y queda en
+> `CONFLICTO` en la primera corrida, sin intentos. La tabla de abajo es del
+> 2026-12-14, antes de ese cambio. Para repetir la prueba de orden y DLQ hay
+> que usar otro error, por ejemplo un `UPDATE` a un registro que no existe
+> (ORA-20103):
+> `datos_nuevos_json` = `'{"id_servicio":99999,"costo_diario":124,...}'` con
+> `id_registro` `'99999'`.
+
 Resultado del 2026-12-14 (servicio 81):
 
 | Corrida | UPDATE 1 (falso, orden 42) | UPDATE 2 (real, orden 43) | `extras` 81 en MySQL |
@@ -719,13 +826,61 @@ Resultado del 2026-12-14 (servicio 81):
   corrida. La espera del UPDATE 2 no escribe log ni cuenta como error.
 - Anti-eco: la bitácora de MySQL quedó en 5 antes y después de cada corrida.
 
-**Reprocesar algo que quedó en la DLQ** (cuando ya se corrigió la causa; desde
-el dashboard se hace con los procedimientos del paso 8):
+**6.9 Conflicto de dominio** (E6). Un evento falso con un costo que no se
+puede convertir y, después, un cambio real del mismo servicio. El falso
+queda en `CONFLICTO` DOMINIO y el real se aplica en la misma corrida.
+
+```sql
+-- como RUTASUR (servicio 81 de la 6.8: 372 HNL, versión 2)
+DECLARE
+  v_fecha VARCHAR2(30) := TO_CHAR(SYS_EXTRACT_UTC(SYSTIMESTAMP), 'YYYY-MM-DD"T"HH24:MI:SS.FF6');
+BEGIN
+  INSERT INTO bitacora_replicacion
+    (id_transaccion, tabla_afectada, id_registro, tipo_operacion, columnas_modificadas,
+     datos_anteriores_json, datos_nuevos_json, version_anterior, version_nueva)
+  VALUES
+    ('prueba-dominio', 'servicio_renta', '81', 'UPDATE', '["costo_diario"]',
+     '{"id_servicio":81}',
+     '{"id_servicio":81,"costo_diario":"abc","version_registro":3,"fecha_ultima_mod_utc":"'
+       || v_fecha || '"}',
+     2, 3);
+  COMMIT;
+END;
+/
+-- cambio real en otra transacción: 496 HNL = 20 USD
+UPDATE servicio_renta SET costo_diario = 496 WHERE id_servicio = 81;
+COMMIT;
+-- como REPLICADOR
+EXEC pkg_replicacion.procesar_envio('MANUAL')
+```
+
+Resultado del 2026-12-15 (log en `/tmp/paso_6_9.log` de la VM):
+
+| Qué | Resultado |
+|---|---|
+| Evento falso (orden 82) | `CONFLICTO` "DOMINIO: No se pudo transformar extras.costo_diario valor [abc]: ORA-06502…" (los 2 intentos son de corridas anteriores al arreglo de ORA-28528) |
+| Cambio real (orden 83) | `APLICADO` en la misma corrida |
+| `extras` 81 en MySQL | 20 USD, versión 3 |
+| `conflictos_replicacion` | fila 1: `ORA_A_MYSQL`, `extras`, 81, `DOMINIO`, `PENDIENTE_MANUAL`, `PENDIENTE`; origen = JSON del falso; destino = la fila de MySQL antes (15 USD, versión 2) |
+| `log_replicacion` | 113 `CONFLICTO`, 114 `LOTE` "Envío: 1 aplicados, 1 conflictos, 0 con error" |
+| Segunda corrida | no hace nada (el falso no se vuelve a tomar) |
+
+- El falso no bloquea al real: un evento en `CONFLICTO` ya terminó, no es un
+  "evento anterior sin aplicar".
+- Si la lectura de la fecha de MySQL da **ORA-28528**, el 11 instalado es
+  anterior al arreglo (la fecha se tiene que leer como `DATE`).
+
+**Reprocesar algo que quedó en la DLQ** (cuando ya se corrigió la causa).
+Desde el dashboard se pide con `acciones_operador` (paso 9). A mano, toda la
+transacción:
 
 ```sql
 UPDATE rutasur.bitacora_replicacion
-   SET estado_replicacion = 'PENDIENTE', intentos_replicacion = 0, proximo_intento = NULL
- WHERE id_evento = '<id>';
+   SET estado_replicacion = 'PENDIENTE', intentos_replicacion = 0,
+       proximo_intento = NULL, mensaje_error = NULL
+ WHERE id_transaccion = (SELECT id_transaccion FROM rutasur.bitacora_replicacion
+                          WHERE id_evento = '<id>')
+   AND estado_replicacion = 'DLQ';
 COMMIT;
 ```
 
@@ -775,6 +930,12 @@ EXEC DBMS_SCHEDULER.DISABLE('JOB_ENVIO_1, JOB_ENVIO_2, JOB_RECEPCION_1, JOB_RECE
 
 ## Paso 8 — Reprocesar la DLQ desde el dashboard (`13_dashboard_*.sql`)
 
+> **Reemplazado por el paso 9** (`acciones_operador`). Los dos procedimientos
+> devuelven a `PENDIENTE` un solo evento. Con la transacción como unidad eso
+> no alcanza: si la transacción tiene más eventos en la DLQ, no avanza.
+> Quedan instalados mientras la interfaz los use; después se quitan con el
+> "Deshacer" de este paso y `REVOKE EXECUTE ... FROM dashboard`.
+
 **Qué hace:** dos procedimientos para el botón "Reprocesar" del dashboard.
 Solo devuelven a `PENDIENTE` un evento que esté en `DLQ` (intentos en 0, sin
 `proximo_intento` ni `mensaje_error`) y lo dejan en `log_replicacion`
@@ -821,6 +982,246 @@ DROP PROCEDURE prc_reprocesar_dlq_mysql;
 
 ---
 
+## Paso 9 — Acciones del dashboard (`15_acciones_operador.sql`)
+
+**Qué hace:** la interfaz no cambia datos de replicación. Inserta una fila en
+`acciones_operador` y `JOB_ACCIONES` la procesa en el siguiente ciclo (30 s).
+
+| `tipo_accion` | Datos | Qué hace el motor |
+|---|---|---|
+| `REPROCESAR_DLQ` | `id_evento` (de cualquiera de las dos bitácoras) | devuelve a `PENDIENTE` toda la transacción del evento |
+| `RESOLVER_CONFLICTO` | `id_conflicto` + `resolucion` `ORIGEN`, `DESTINO` o `EDITADA` (`datos_json` con nombres de Oracle) | aplica la versión elegida en las dos bases con versión = mayor + 1 y marca el conflicto `RESUELTO` |
+| `RECONCILIAR` | — | reconciliación a pedido (paso 10) |
+
+- `DASHBOARD` solo tiene `INSERT` y `SELECT` en la tabla: no puede cambiar
+  ni borrar acciones. Un trigger fuerza `estado = 'PENDIENTE'`, la fecha y
+  `usuario_bd`.
+- Cada acción termina en `HECHA` o `ERROR`, con el texto en `resultado` y un
+  log `ACCION`.
+- También agrega a `conflictos_replicacion` las columnas `resolucion`,
+  `resuelto_por`, `fecha_resolucion_utc` e `id_accion`, y los tipos de log
+  `RECONCILIACION` y `ACCION`.
+
+```sql
+-- sesión de RUTASUR (después del 14, antes del 11)
+@/tmp/15_acciones_operador.sql
+```
+
+**Prueba:** `pruebas/F5` (como DASHBOARD) y `F6` (como REPLICADOR), paso 14.
+
+**Deshacer** (como RUTASUR, después de reinstalar un 11 que no la use):
+
+```sql
+DROP TABLE acciones_operador PURGE;
+DROP INDEX ix_conflictos_evento;
+ALTER TABLE conflictos_replicacion DROP CONSTRAINT ck_conflictos_resolucion;
+ALTER TABLE conflictos_replicacion DROP (resolucion, resuelto_por, fecha_resolucion_utc, id_accion);
+REVOKE SELECT, UPDATE ON conflictos_replicacion FROM replicador;
+DELETE FROM log_replicacion WHERE tipo IN ('RECONCILIACION', 'ACCION');
+ALTER TABLE log_replicacion DROP CONSTRAINT ck_log_tipo;
+ALTER TABLE log_replicacion ADD CONSTRAINT ck_log_tipo CHECK (tipo IN
+  ('LOTE','CONEXION','TRANSFORMACION','CONFLICTO','REINTENTO','DLQ','ERROR'));
+COMMIT;
+```
+
+---
+
+## Paso 10 — Reconciliación (`16_reconciliacion.sql`)
+
+**Qué hace:** crea las tres tablas de resultados. La lógica está en
+`pkg_replicacion.reconciliar`:
+
+1. Lee las 10 tablas de las dos bases (MySQL por el link).
+2. Compara por id: `SOLO_ORACLE` / `SOLO_MYSQL`.
+3. Compara columna a columna, con la misma conversión del motor (HNL↔USD,
+   UTC↔local, S/N↔0/1…) y tolerancia de 0.01 en montos. No compara la PK,
+   `version_registro` ni `fecha_ultima_mod_utc`.
+4. Equivalencias: eliminado en las dos = igual; eliminado en una y ausente en
+   la otra = igual.
+5. Un registro con eventos en camino (`PENDIENTE`, `EN_PROCESO`, `ERROR`)
+   en cualquiera de las dos bitácoras no cuenta (`en_camino`).
+6. Una diferencia de un registro con conflicto `PENDIENTE`, o con un evento
+   en la DLQ, queda **justificada** (`justificada = 'S'` y el motivo).
+
+| Tabla | Contenido |
+|---|---|
+| `reconciliacion_replicacion` | una fila por corrida: origen (`JOB`, `OPERADOR`, `MANUAL`), estado (`OK`, `CON_DIFERENCIAS`, `ERROR`), totales |
+| `reconciliacion_tabla` | totales por tabla |
+| `reconciliacion_detalle` | cada diferencia: tabla, id, tipo, columna, valor en cada base, justificada, motivo |
+
+Se corre cada 10 minutos (`JOB_RECONCILIACION`, paso 12), a pedido desde el
+dashboard (`RECONCILIAR`) o a mano: `EXEC pkg_replicacion.reconciliar`.
+
+```sql
+-- sesión de RUTASUR (antes del 11)
+@/tmp/16_reconciliacion.sql
+```
+
+**Prueba:** `pruebas/F7`, paso 14.
+
+**Deshacer** (como RUTASUR):
+
+```sql
+DROP TABLE reconciliacion_detalle PURGE;
+DROP TABLE reconciliacion_tabla PURGE;
+DROP TABLE reconciliacion_replicacion PURGE;
+```
+
+---
+
+## Paso 11 — Carga inicial (`17a_carga_inicial_replicador.sql`, `17b_carga_inicial_rutasur.sql`)
+
+**Qué hace:** por cada fila viva de Oracle que no existe en MySQL genera un
+evento `INSERT` en la bitácora, con el mismo formato que los triggers y en
+orden de dependencias. Después el envío normal las lleva.
+
+- `replicador.fn_ids_mysql(tabla)` (17a): ids que ya existen en MySQL.
+- `rutasur.prc_carga_inicial(tabla, solo_contar)` (17b): por defecto solo
+  cuenta. Con `'N'` escribe. Cada fila es su propia transacción
+  `ci-<32 hex>`.
+- No repite registros que ya tienen un evento sin terminar: se puede correr
+  varias veces.
+- Si al llegar el registro ya existe en el destino, el motor lo da por
+  aplicado (sin `DUPLICIDAD`).
+- Lo de MySQL hacia Oracle se genera del lado de MySQL, en su bitácora, con
+  el mismo formato.
+
+```sql
+-- sesión de REPLICADOR
+@/tmp/17a_carga_inicial_replicador.sql
+-- sesión de RUTASUR
+@/tmp/17b_carga_inicial_rutasur.sql
+```
+
+**Prueba:** `pruebas/F8`, paso 14.
+
+**Deshacer:**
+
+```sql
+-- como RUTASUR
+DROP PROCEDURE prc_carga_inicial;
+-- eventos generados que todavía no salieron (opcional)
+DELETE FROM bitacora_replicacion WHERE id_transaccion LIKE 'ci-%' AND estado_replicacion = 'PENDIENTE';
+COMMIT;
+-- como REPLICADOR
+DROP FUNCTION fn_ids_mysql;
+```
+
+---
+
+## Paso 12 — Jobs de reconciliación y acciones (`18_jobs_reconciliacion_acciones.sql`)
+
+**Qué hace:** `JOB_RECONCILIACION` (cada 10 min) y `JOB_ACCIONES` (cada
+30 s), **apagados**, como los del paso 7.
+
+```sql
+-- sesión de REPLICADOR
+@/tmp/18_jobs_reconciliacion_acciones.sql
+EXEC DBMS_SCHEDULER.ENABLE('JOB_RECONCILIACION, JOB_ACCIONES')
+```
+
+**Prueba:** insertar una acción `RECONCILIAR` como DASHBOARD y, en menos de
+30 s, verla `HECHA`. A los 10 min debe aparecer una corrida con origen `JOB`
+en `reconciliacion_replicacion`.
+
+**Apagar / deshacer:**
+
+```sql
+EXEC DBMS_SCHEDULER.DISABLE('JOB_RECONCILIACION, JOB_ACCIONES', force => TRUE)
+EXEC DBMS_SCHEDULER.DROP_JOB('JOB_RECONCILIACION, JOB_ACCIONES', force => TRUE)
+```
+
+---
+
+## Paso 13 — Estado de los jobs para el dashboard (`19a`, `19b`, `19c`)
+
+**Qué hace:** la vista `rutasur.v_estado_jobs` muestra los jobs de los dos
+dueños (dueño, nombre, encendido, estado, última y próxima corrida, corridas
+y fallos). Oracle solo deja ver un job a su dueño, así que cada dueño tiene
+una función `fn_estado_jobs` que lee sus propios jobs; la vista las une y
+`DASHBOARD` solo recibe `SELECT` sobre ella.
+
+```sql
+-- sesión de RUTASUR (tipos t_estado_job / t_estado_jobs)
+@/tmp/19a_vista_jobs_tipos.sql
+-- sesión de REPLICADOR (sus jobs)
+@/tmp/19b_vista_jobs_replicador.sql
+-- sesión de RUTASUR (JOB_PURGA y la vista)
+@/tmp/19c_vista_jobs_rutasur.sql
+```
+
+**Prueba:** el último `SELECT` del 19c muestra `JOB_PURGA` como `RUTASUR` y
+los demás como `REPLICADOR`.
+
+**Deshacer:** como RUTASUR `DROP VIEW v_estado_jobs; DROP FUNCTION
+fn_estado_jobs;`, como REPLICADOR `DROP FUNCTION fn_estado_jobs;`, y otra vez
+como RUTASUR `DROP TYPE t_estado_jobs; DROP TYPE t_estado_job;`.
+
+---
+
+## Paso 14 — Pruebas de políticas, acciones, reconciliación y carga inicial (`pruebas/F0` a `F8`, jobs apagados)
+
+Registros de prueba con ids `99xx`, para no chocar con nada. Todo queda en
+`/tmp/pruebas_politicas.log`.
+
+| Script | Como | Qué prueba | Esperado |
+|---|---|---|---|
+| F0 | RUTASUR | crea sucursal, modelo, vehículo, cliente, 2 contratos y una factura en una transacción | 7 eventos `PENDIENTE` |
+| F0b | REPLICADOR | envío | los 7 `APLICADO` (una transacción, un COMMIT) |
+| F1 | REPLICADOR | simula cambios de MySQL por el link (sin evento) | — |
+| F2 | RUTASUR | cambios del lado de Oracle (T1–T8) | — |
+| F3 | REPLICADOR | envío | ver tabla |
+| F4 | REPLICADOR | T8 llega a la DLQ | los dos eventos de T8 en `DLQ`; MySQL sin cambio |
+| F5 | DASHBOARD | pide REPROCESAR_DLQ, RESOLVER_CONFLICTO (T4) y RECONCILIAR; UPDATE/DELETE dan ORA-01031 | 3 acciones `PENDIENTE` |
+| F6 | REPLICADOR | procesa las acciones y reenvía T8 | 3 `HECHA`; contrato 9907 igual en las dos bases; capacidad 25 en MySQL |
+| F7 | REPLICADOR | reconciliación con una diferencia hecha a propósito | `CON_DIFERENCIAS`: modelo 9901 `capacidad_pasajeros`; 9911, 9913 y 9915 justificadas |
+| F8 | RUTASUR | carga inicial (cuenta y `servicio_renta`) | eventos `ci-...`; la segunda vez no genera nada |
+
+**F3 (una prueba por política):**
+
+| Prueba | Tabla / política | Esperado |
+|---|---|---|
+| T1 | `sucursal`, gana Oracle | `APLICADO`; MySQL queda con el nombre de Oracle y capacidad 30 |
+| T2 | `vehiculo`, último gana + km mayor | `CONFLICTO` gana destino (MySQL más reciente); MySQL `Rentado`, odómetro **60000** (el mayor) |
+| T3 | `cliente_renta`, fusión | `APLICADO`: el nombre de Oracle entra; el correo de MySQL se queda (cambió en destino y MySQL es más reciente) |
+| T4 | `contrato_renta`, gana el primero | `CONFLICTO` `PENDIENTE_MANUAL` |
+| T5 | `factura`, solo inserción | `CONFLICTO` `SOLO_INSERCION` |
+| T6 | contrato 9911 `FINALIZADO` | `CONFLICTO` `ESTADO_CERRADO` |
+| T7 | contrato 9915 se cruza con el 9916 de MySQL | `CONFLICTO` `DOBLE_RESERVA`, destino = 9916 |
+| T8 | transacción con un evento que falla | los dos `ERROR`: el real 0 intentos "Espera: falló el evento…", el falso 1 intento ORA-20103; MySQL sin cambio |
+
+Log `LOTE`: "Envío: 2 aplicados, 5 conflictos, 1 transacciones con error".
+
+Resultado del 2026-12-15:
+
+| Prueba | Resultado |
+|---|---|
+| F0 + F0b | 7 eventos de una transacción (orden 84 a 90), los 7 `APLICADO` en una corrida |
+| F3 | igual a la tabla de arriba; `LOTE` 126 "Envío: 2 aplicados, 5 conflictos, 1 transacciones con error"; conflictos 3 a 9 |
+| F4 | evento 99 `DLQ` con 5 intentos; evento 98 `DLQ` con 0 "Transacción en la DLQ por el evento…"; MySQL sigue en capacidad 30 |
+| F5 | 3 acciones; `UPDATE` y `DELETE` dan ORA-41900 (falta de privilegio) |
+| F6 | acciones 1 y 2 `HECHA`; conflicto 6 `RESUELTO` por `lloyd`, contrato 9907 en versión 3 en las dos bases; T8 reenviado, capacidad 25 |
+| F7 | corrida 4 `CON_DIFERENCIAS`: las 10 tablas, 8 diferencias de los registros 99xx (3 justificadas por conflictos pendientes); el resto son los registros que cada base tiene y la otra no, hasta la carga inicial |
+| F8 | 69 eventos por generar; 6 de `servicio_renta`, la segunda vez 0 |
+
+- La prueba con el evento 42 de la 6.8 (reprocesado desde la DLQ): con el
+  motor nuevo quedó en `CONFLICTO` DOMINIO en la primera corrida, sin
+  reintentos.
+- **Caída de MySQL (E4):** durante la carga inicial se cortó la conexión con
+  MySQL. Con `READTIMEOUT`/`WRITETIMEOUT` en `odbc.ini` (paso A2 del `04`), el
+  driver cortó a los 20 s con "Lost connection to MySQL server" (2013). El
+  motor lo registró como `CONEXION` (log 138), los eventos quedaron con 0
+  intentos y la reserva vence sola a los 5 min. Sin esos parámetros la
+  sesión se quedaba esperando en `HS message to agent` indefinidamente.
+- **Carga inicial con los jobs encendidos:** 64 de 69 aplicados en unos 8
+  minutos, aunque la conexión con MySQL se cortaba seguido. Los 4 traslados
+  históricos los rechazó la regla 9 de MySQL (el vehículo ya no está en la
+  sucursal de origen): primero llegaron a la DLQ; con el motor corregido
+  quedaron como `REGLA_NEGOCIO` (conflictos 11 a 14). El contrato 9915 volvió a
+  dar `DOBLE_RESERVA` (conflicto 10).
+
+---
+
 ## Si algo falla
 
 | Síntoma | Qué revisar |
@@ -828,7 +1229,10 @@ DROP PROCEDURE prc_reprocesar_dlq_mysql;
 | `ORA-01031` / `ORA-00942` en el package | Paso 1 (permisos) o falta el `GRANT EXECUTE` del paso 2 |
 | `PLS-00201: rutasur.pkg_transformacion` | Paso 2 no hecho o el package de Tiffany tiene errores |
 | Error con un bind de fecha hacia MySQL | En `11_pkg_replicacion.sql` poner `c_ts_como_fecha := TRUE` y volver a correrlo |
-| `ORA-28500` / `ORA-02063` | MySQL apagado o link caído: el evento se reintenta solo |
+| `ORA-28500` / `ORA-02063` | MySQL apagado o link caído: log `CONEXION`, el evento no suma intentos y se reintenta en la siguiente corrida |
+| Una corrida se queda en `HS message to agent` | MySQL desapareció a media consulta. Revisar `READTIMEOUT`/`WRITETIMEOUT` en `/etc/odbc.ini` (paso A2 del `04`) y matar la sesión como sysdba |
+| `ORA-28562` (truncamiento) al leer MySQL | Una columna `VARCHAR` grande llega como `LONG`: se lee aparte, una fila a la vez (ver `leer_json_remoto` y la reconciliación) |
+| `ORA-01031` al crear tipos o vistas | RUTASUR necesita `CREATE TYPE` y `CREATE VIEW` (`01_usuarios.sql`) |
 | `ORA-01438` en la recepción | Id de MySQL más grande que la columna de Oracle (ej. `centro_id` > 9999): reiniciar el `AUTO_INCREMENT` en MySQL; el evento termina en DLQ |
 | "Recepción detenida: ORA-02070" en `log_replicacion` | Falta `HS_KEEP_REMOTE_COLUMN_SIZE = ALL` en `initFLOTAMAX.ora` o el `11` es una versión vieja (ver Paso 0) |
 | Eventos en `EN_PROCESO` que no avanzan | Se liberan solos a los 5 min (reserva vencida) |
@@ -837,16 +1241,20 @@ DROP PROCEDURE prc_reprocesar_dlq_mysql;
 
 ## Pendiente (depende del equipo)
 
-- **Tiffany:** declarar `cargar_parametros` en la especificación y llamarlo
-  en un bloque de inicialización del package.
-- **Equipo:** carga inicial (que cada base tenga los registros de la otra),
-  reconciliación y la tabla/política final de conflictos
-  (`registrar_conflicto` en `pkg_replicacion` es el punto donde se conecta).
-  Regla acordada para la reconciliación: un registro eliminado en las dos bases
-  cuenta como equivalente, aunque el resto de las columnas difiera (caso del
-  servicio 41 en la 6.5). Un registro eliminado en una base que no existe en
-  la otra también cuenta como equivalente (servicio 43, 6.7 B).
-- **Jorge:** caso 1 de la prueba 6.5 (conflicto concurrente).
+- **Jorge:** carga inicial del lado de MySQL (eventos `INSERT` con
+  `id_transaccion` `ci-...`) y triggers de reglas de negocio que ignoren a
+  `repl_mysql`. Los eventos 2 y 10 de su bitácora (centro 2) ya están en
+  `DESCARTADO`.
+- **Tiffany:** la interfaz pide acciones insertando en
+  `rutasur.acciones_operador` (paso 9). Lee `conflictos_replicacion` y las
+  tablas de reconciliación (paso 10).
+- Regla de la reconciliación (ya implementada, paso 10): eliminado en las dos
+  bases = igual; eliminado en una y ausente en la otra = igual (servicio 41
+  de la 6.5 y 43 de la 6.7 B); los registros con eventos en camino no cuentan.
+- **Procedimientos del paso 8:** se quitan cuando la interfaz use
+  `acciones_operador`.
+- **Tasa de cambio:** `parametros_replicacion` usa 24.80 HNL por USD (ejemplo
+  del enunciado); confirmar la del grupo.
 - **Facturas:** por ahora se convierten subtotal e ISV, y el total se recalcula
   como su suma en destino. Si se requiere que el subtotal también se recalcule
   desde las líneas, se agrega después.

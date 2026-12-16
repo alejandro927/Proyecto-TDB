@@ -32,12 +32,20 @@ La IP pública, la llave SSH y las contraseñas **no** se guardan en el reposito
 | 08 (`PKG_TRANSFORMACION`) | `RUTASUR` | Package de transformación de Tiffany. **No está en esta carpeta**: viene de su rama `tiffanny` (`Paquete_transformacion/`). Se instala y se le da `EXECUTE` a `REPLICADOR` (paso 2 de la guía) |
 | `09_triggers_bitacora.sql` | `RUTASUR` | `PKG_BITACORA` y 20 triggers (2 por tabla): versión, bitácora y anti-eco |
 | `10_control_replicacion.sql` | `RUTASUR` | `mapeo_replicacion`, `log_replicacion`, `prc_purgar_bitacora` y `JOB_PURGA` |
-| `11_pkg_replicacion.sql` | `REPLICADOR` | `PKG_REPLICACION`: el motor de envío y recepción |
+| `14_conflictos.sql` | `RUTASUR` | `conflictos_replicacion`: cada conflicto con las dos versiones, la regla aplicada y el resultado (va antes del 11) |
+| `15_acciones_operador.sql` | `RUTASUR` | `acciones_operador`: el dashboard pide reprocesar la DLQ, resolver un conflicto o reconciliar, y un job lo procesa (va antes del 11) |
+| `16_reconciliacion.sql` | `RUTASUR` | Tablas de resultados de la reconciliación (va antes del 11) |
+| `11_pkg_replicacion.sql` | `REPLICADOR` | `PKG_REPLICACION`: el motor de envío y recepción, la política de conflictos por tabla, la transacción como unidad, la reconciliación y las acciones del dashboard |
 | `12_jobs_replicacion.sql` | `REPLICADOR` | 4 jobs de envío y recepción cada 30 s (se crean apagados) |
 | `13_dashboard_rutasur.sql` | `RUTASUR` | `SELECT` de las tablas de control y `prc_reprocesar_dlq` (devuelve a `PENDIENTE` un evento de la DLQ de Oracle, envío) para `DASHBOARD` |
 | `13_dashboard_replicador.sql` | `REPLICADOR` | `prc_reprocesar_dlq_mysql`: lo mismo para la DLQ de MySQL (recepción), por el link; `EXECUTE` para `DASHBOARD` |
+| `17a_carga_inicial_replicador.sql` | `REPLICADOR` | `fn_ids_mysql`: ids que ya existen en MySQL |
+| `17b_carga_inicial_rutasur.sql` | `RUTASUR` | `prc_carga_inicial`: un evento `INSERT` por cada fila de Oracle que falta en MySQL |
+| `18_jobs_reconciliacion_acciones.sql` | `REPLICADOR` | `JOB_RECONCILIACION` (cada 10 min) y `JOB_ACCIONES` (cada 30 s), apagados |
+| `19a`, `19b`, `19c` | `RUTASUR`, `REPLICADOR`, `RUTASUR` | Vista `v_estado_jobs` con los jobs de los dos dueños, de solo lectura para `DASHBOARD` |
+| `pruebas/F0` a `F8` | varios | Pruebas de las políticas, la transacción como unidad, las acciones, la reconciliación y la carga inicial |
 
-Los pasos 07 a 13, con sus pruebas, están en `GUIA_REPLICACION.md`.
+Los pasos 07 a 19, con sus pruebas y el orden de instalación, están en `GUIA_REPLICACION.md`.
 
 ```bash
 export NLS_LANG=AMERICAN_AMERICA.AL32UTF8   # para que las tildes se guarden bien
@@ -138,7 +146,7 @@ Cadena: Oracle → listener → DG4ODBC → unixODBC → MySQL Connector/ODBC �
 
 | Archivo | Qué contiene |
 |---|---|
-| `/etc/odbc.ini` | DSN `FLOTAMAX`: host, puerto, base, driver ANSI, `SSLMODE=REQUIRED` |
+| `/etc/odbc.ini` | DSN `FLOTAMAX`: host, puerto, base, driver ANSI, `SSLMODE=REQUIRED`, `READTIMEOUT`/`WRITETIMEOUT` |
 | `$ORACLE_HOME/hs/admin/initFLOTAMAX.ora` | DSN, librería unixODBC y juego de caracteres del gateway |
 | `$ORACLE_HOME/network/admin/listener.ora` | Servicio `FLOTAMAX` con `PROGRAM = dg4odbc` |
 | `$ORACLE_HOME/network/admin/tnsnames.ora` | Alias `FLOTAMAX` con `HS = OK` |
@@ -146,5 +154,5 @@ Cadena: Oracle → listener → DG4ODBC → unixODBC → MySQL Connector/ODBC �
 El link `flotamax` es privado de `REPLICADOR` y entra a MySQL con `repl_mysql`. El detalle está en `04_database_link.sql`.
 
 ## Pendiente
-- Prueba de conflictos, coordinada con FlotaMax.
-- Encender los 4 jobs de replicación (están creados y apagados).
+- Carga inicial del lado de MySQL (FlotaMax).
+- Ver también "Pendiente" en `GUIA_REPLICACION.md`.
