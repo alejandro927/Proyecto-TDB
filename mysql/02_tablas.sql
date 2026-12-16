@@ -291,19 +291,18 @@ GRANT SELECT, INSERT         ON flotamax.movimientos_flota TO 'flotamax_app'@'%'
 -- usuario de replicacion
 GRANT SELECT ON flotamax.catalogo_pais          TO 'repl_mysql'@'%';
 GRANT SELECT ON flotamax.parametros_replicacion TO 'repl_mysql'@'%';
--- le deje DELETE para poder borrar los registros de prueba, en la
--- replicacion el borrado es logico (eliminado = TRUE)
-GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.clientes_flota    TO 'repl_mysql'@'%';
-GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.centros_operacion TO 'repl_mysql'@'%';
-GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.tipos_vehiculo    TO 'repl_mysql'@'%';
-GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.unidades          TO 'repl_mysql'@'%';
-GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.posicion_flota    TO 'repl_mysql'@'%';
-GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.contratos         TO 'repl_mysql'@'%';
-GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.facturas          TO 'repl_mysql'@'%';
-GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.extras            TO 'repl_mysql'@'%';
-GRANT SELECT, INSERT, UPDATE, DELETE ON flotamax.factura_extras    TO 'repl_mysql'@'%';
--- movimientos_flota sin DELETE: la replicacion tambien manda UPDATE (eliminado, version)
-GRANT SELECT, INSERT, UPDATE         ON flotamax.movimientos_flota TO 'repl_mysql'@'%';
+-- sin DELETE: la replicacion usa borrado logico (eliminado = TRUE),
+-- un borrado llega como UPDATE
+GRANT SELECT, INSERT, UPDATE ON flotamax.clientes_flota    TO 'repl_mysql'@'%';
+GRANT SELECT, INSERT, UPDATE ON flotamax.centros_operacion TO 'repl_mysql'@'%';
+GRANT SELECT, INSERT, UPDATE ON flotamax.tipos_vehiculo    TO 'repl_mysql'@'%';
+GRANT SELECT, INSERT, UPDATE ON flotamax.unidades          TO 'repl_mysql'@'%';
+GRANT SELECT, INSERT, UPDATE ON flotamax.posicion_flota    TO 'repl_mysql'@'%';
+GRANT SELECT, INSERT, UPDATE ON flotamax.contratos         TO 'repl_mysql'@'%';
+GRANT SELECT, INSERT, UPDATE ON flotamax.facturas          TO 'repl_mysql'@'%';
+GRANT SELECT, INSERT, UPDATE ON flotamax.extras            TO 'repl_mysql'@'%';
+GRANT SELECT, INSERT, UPDATE ON flotamax.factura_extras    TO 'repl_mysql'@'%';
+GRANT SELECT, INSERT, UPDATE ON flotamax.movimientos_flota TO 'repl_mysql'@'%';
  
 -- revision rapida: tienen que salir 12 tablas sin contar las de la bitacora
 SELECT table_name, table_rows
