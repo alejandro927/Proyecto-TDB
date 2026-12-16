@@ -27,6 +27,8 @@ A2. /etc/odbc.ini  (DSN)
     DATABASE    = flotamax
     SSLMODE     = REQUIRED          -- con ca.pem: VERIFY_CA + SSLCA = /ruta/ca.pem
     CHARSET     = utf8mb4
+    READTIMEOUT  = 20               -- si MySQL deja de responder a media consulta,
+    WRITETIMEOUT = 20               -- el driver da error (~1 min) en vez de quedarse esperando
 
     Prueba:  read -s PW ; isql -v FLOTAMAX repl_mysql "$PW" ; unset PW
 
