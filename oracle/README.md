@@ -156,5 +156,4 @@ Cadena: Oracle → listener → DG4ODBC → unixODBC → MySQL Connector/ODBC �
 El link `flotamax` es privado de `REPLICADOR` y entra a MySQL con `repl_mysql`. El detalle está en `04_database_link.sql`.
 
 ## Pendiente
-- Carga inicial del lado de MySQL (FlotaMax).
 - Ver también "Pendiente" en `GUIA_REPLICACION.md`.

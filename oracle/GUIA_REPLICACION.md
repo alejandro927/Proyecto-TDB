@@ -1232,6 +1232,16 @@ Resultado del 2026-12-15:
   sucursal de origen): primero llegaron a la DLQ; con el motor corregido
   quedaron como `REGLA_NEGOCIO` (conflictos 11 a 14). El contrato 9915 volvió a
   dar `DOBLE_RESERVA` (conflicto 10).
+- **Carga inicial del lado de MySQL y reconciliación final (E9):** 153 eventos
+  `ci-` de MySQL; 152 aplicados y 1 conflicto `REGLA_NEGOCIO` (contrato 9916,
+  se cruza con el 9915). Tres textos más largos que la columna de Oracle
+  fallaban con ORA-12899: el motor recortaba por letras y Oracle mide en bytes
+  (una letra con tilde ocupa 2). Corregido en el 11: ahora recorta hasta que
+  quepa en bytes y deja la advertencia ("Texto truncado de 200 a 147
+  caracteres"). La reconciliación encontró después 2 diferencias del cliente
+  9905, de un cambio hecho por el link sin pasar por la bitácora (prueba F1);
+  se igualaron y la corrida 48 dio `OK`: 153 comparados, **0 diferencias**, 8
+  justificadas por conflictos pendientes y 0 en camino.
 
 ---
 
@@ -1334,10 +1344,7 @@ DISABLE` para apagarlos sin borrarlos.
 
 ## Pendiente (depende del equipo)
 
-- **Jorge:** carga inicial del lado de MySQL (eventos `INSERT` con
-  `id_transaccion` `ci-...`) y triggers de reglas de negocio que ignoren a
-  `repl_mysql`. Los eventos 2 y 10 de su bitácora (centro 2) ya están en
-  `DESCARTADO`.
+- **Jorge:** prueba de un evento recibido que viole una regla (`pruebas/F10`, parte B2).
 - **Tiffany:** la interfaz pide acciones insertando en
   `rutasur.acciones_operador` (paso 9). Lee `conflictos_replicacion` y las
   tablas de reconciliación (paso 10).
