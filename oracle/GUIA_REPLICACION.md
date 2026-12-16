@@ -46,9 +46,10 @@ scp -i <tu-llave.pem> oracle/07_*.sql oracle/09_*.sql oracle/1*.sql oracle/prueb
 | 12 | `18_jobs_reconciliacion_acciones.sql` | REPLICADOR | Jobs de reconciliación (10 min) y de acciones (30 s), apagados |
 | 13 | `19a`, `19b`, `19c` | RUTASUR, REPLICADOR, RUTASUR | Vista del estado de los jobs para el dashboard |
 | 14 | `pruebas/F0` a `F8` | varios | Pruebas de las políticas, la transacción como unidad, las acciones, la reconciliación y la carga inicial |
+| 15 | `20_procedimientos_negocio.sql` | RUTASUR | Los 4 procedimientos de negocio, con sus reglas |
 
 **Orden real de instalación:** 07, package de Tiffany, 09, 10, 14, 15, 16, 11,
-12, 13, 17a, 17b, 18, 19a, 19b, 19c. El 11 va después del 14, 15 y 16 porque
+12, 13, 17a, 17b, 18, 19a, 19b, 19c, 20. El 11 va después del 14, 15 y 16 porque
 usa sus tablas.
 
 ---
@@ -1230,6 +1231,43 @@ Resultado del 2026-12-15:
   sucursal de origen): primero llegaron a la DLQ; con el motor corregido
   quedaron como `REGLA_NEGOCIO` (conflictos 11 a 14). El contrato 9915 volvió a
   dar `DOBLE_RESERVA` (conflicto 10).
+
+---
+
+## Paso 15 — Procedimientos de negocio (`20_procedimientos_negocio.sql`)
+
+**Qué hace:** `activar_contrato`, `finalizar_contrato`, `trasladar_vehiculo` y
+`facturar_contrato`, con la misma lógica que los de MySQL. Cada uno es una
+transacción: valida, hace todos sus cambios y un solo COMMIT; si una regla no
+se cumple, ROLLBACK y un error del -20200 al -20299 (el número es la regla del
+enunciado: -20201 R1, -20208 R8, -20211 R11…). Los triggers del paso 3 dan a
+todos sus eventos el mismo `id_transaccion`, así que el motor los aplica en
+MySQL como una unidad. La llamada tiene que empezar sin transacción abierta
+(si no, -20200).
+
+```sql
+-- sesión de RUTASUR
+@/tmp/20_procedimientos_negocio.sql
+-- prueba
+@/tmp/F9_procedimientos_rutasur.sql
+```
+
+Resultado del 2026-12-15 (`pruebas/F9`):
+
+| Llamada | Errores esperados | Resultado |
+|---|---|---|
+| `activar_contrato` | -20200 (transacción abierta), -20204 R4, -20201 R1 (mantenimiento y rentado) | Contrato 9931 `ACTIVO`, vehículo 9903 `RENTADO`; 2 eventos |
+| `finalizar_contrato` | -20208 R8 (kilometraje que baja) | `FINALIZADO`, vehículo `DISPONIBLE` con 60 500 km en la sucursal 9901; 3 eventos |
+| `trasladar_vehiculo` | -20209 R9 (mismo destino y vehículo en otra sucursal) | Traslado 41 de la 9901 a la 9921, 25 km; 3 eventos |
+| `facturar_contrato` | -20211 R11 (no finalizado, ya facturado) | Factura 41: 3 líneas, subtotal 4770.00, ISV 670.50, total 5440.50 HNL; 4 eventos |
+
+Cada llamada que funcionó dejó un solo `id_transaccion` con secuencia 1..n;
+las que fallaron no dejaron eventos.
+Con los jobs encendidos, los 15 eventos llegaron a MySQL como `APLICADO` en
+menos de un minuto, sin correr nada a mano.
+
+**Deshacer:** los `DROP PROCEDURE` del final del archivo. Los datos de la
+prueba se quedan: facturas, detalle y traslados son solo inserción.
 
 ---
 

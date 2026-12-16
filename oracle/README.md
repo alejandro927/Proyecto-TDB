@@ -43,9 +43,10 @@ La IP pública, la llave SSH y las contraseñas **no** se guardan en el reposito
 | `17b_carga_inicial_rutasur.sql` | `RUTASUR` | `prc_carga_inicial`: un evento `INSERT` por cada fila de Oracle que falta en MySQL |
 | `18_jobs_reconciliacion_acciones.sql` | `REPLICADOR` | `JOB_RECONCILIACION` (cada 10 min) y `JOB_ACCIONES` (cada 30 s), apagados |
 | `19a`, `19b`, `19c` | `RUTASUR`, `REPLICADOR`, `RUTASUR` | Vista `v_estado_jobs` con los jobs de los dos dueños, de solo lectura para `DASHBOARD` |
-| `pruebas/F0` a `F8` | varios | Pruebas de las políticas, la transacción como unidad, las acciones, la reconciliación y la carga inicial |
+| `20_procedimientos_negocio.sql` | `RUTASUR` | `activar_contrato`, `finalizar_contrato`, `trasladar_vehiculo` y `facturar_contrato`: cada uno es una transacción que valida las reglas de negocio |
+| `pruebas/F0` a `F9` | varios | Pruebas de las políticas, la transacción como unidad, las acciones, la reconciliación, la carga inicial y los procedimientos de negocio |
 
-Los pasos 07 a 19, con sus pruebas y el orden de instalación, están en `GUIA_REPLICACION.md`.
+Los pasos 07 a 20, con sus pruebas y el orden de instalación, están en `GUIA_REPLICACION.md`.
 
 ```bash
 export NLS_LANG=AMERICAN_AMERICA.AL32UTF8   # para que las tildes se guarden bien
