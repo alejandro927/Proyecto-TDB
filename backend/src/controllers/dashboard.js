@@ -283,8 +283,8 @@ const getIndicadores = async (req, res) => {
 //Obtener ultimos eventos
 const getEventos = async (req, res) => {
     let eventos = [];
-    const { tabla, estado, origen, limit } = req.query;
-    const hayFiltro = !!(tabla || estado || origen);
+    const { tabla, estado, origen, limit, fechaDesde, fechaHasta } = req.query;
+    const hayFiltro = !!(tabla || estado || origen || fechaDesde || fechaHasta);
 
     try {
         const [resMysql, resOra] = await Promise.allSettled([
@@ -384,6 +384,15 @@ const getEventos = async (req, res) => {
             );
         }
 
+        if (fechaDesde) {
+            const desde = new Date(fechaDesde + 'T00:00:00Z');
+            normalizados = normalizados.filter(e => new Date(e.fecha_hora_utc) >= desde);
+        }
+
+        if (fechaHasta) {
+            const hasta = new Date(fechaHasta + 'T23:59:59Z');
+            normalizados = normalizados.filter(e => new Date(e.fecha_hora_utc) <= hasta);
+        }
         normalizados.sort((a, b) => new Date(b.fecha_hora_utc) - new Date(a.fecha_hora_utc));
 
         if (!hayFiltro) {

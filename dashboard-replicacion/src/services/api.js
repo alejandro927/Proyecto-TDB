@@ -29,6 +29,8 @@ export const fetchEventos = async (filtros = {}) => {
     if(filtros.tabla) params.append('tabla', filtros.tabla);
     if(filtros.estado) params.append('estado', filtros.estado);
     if(filtros.origen) params.append('origen', filtros.origen);
+    if(filtros.fechaDesde) params.append('fechaDesde', filtros.fechaDesde);
+    if(filtros.fechaHasta) params.append('fechaHasta', filtros.fechaHasta);
     const qs = params.toString();
     return await peticionFetch(`/eventos${qs ? '?' + qs : ''}`);
 };

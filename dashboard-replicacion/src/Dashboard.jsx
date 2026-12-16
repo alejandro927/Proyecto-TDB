@@ -25,6 +25,8 @@ export default function Dashboard({ rol }) {
   const [filtroEstado, setFiltroEstado] = useState('');
   const [filtroOrigen, setFiltroOrigen] = useState('');
   const [mostrarFiltros, setMostrarFiltros] = useState(false);
+  const [filtroFechaDesde, setFiltroFechaDesde] = useState('');
+  const [filtroFechaHasta, setFiltroFechaHasta] = useState('');
 
   //Indicadores cada 10 s
   useEffect(() => {
@@ -51,7 +53,9 @@ export default function Dashboard({ rol }) {
         const data = await fetchEventos({
           tabla: filtroTabla,
           estado: filtroEstado,
-          origen: filtroOrigen
+          origen: filtroOrigen,
+          fechaDesde: filtroFechaDesde,
+          fechaHasta: filtroFechaHasta
         });
         setEventos(Array.isArray(data) ? data : []);
       } catch (e) {
@@ -62,7 +66,7 @@ export default function Dashboard({ rol }) {
     cargarEventos();
     const interval = setInterval(cargarEventos, 10000);
     return () => clearInterval(interval);
-  }, [filtroTabla, filtroEstado, filtroOrigen]);
+  }, [filtroTabla, filtroEstado, filtroOrigen, filtroFechaDesde, filtroFechaHasta]);
 
   // Datos de gráficas
   const dataEventosTiempo = useMemo(() => {
@@ -108,7 +112,7 @@ export default function Dashboard({ rol }) {
             if (estado.estado === 'HECHA') {
               clearInterval(interval);
               alert(`${estado.resultado || 'Acción completada'}`);
-              const data = await fetchEventos({ tabla: filtroTabla, estado: filtroEstado, origen: filtroOrigen });
+              const data = await fetchEventos({ tabla: filtroTabla, estado: filtroEstado, origen: filtroOrigen, fechaDesde: filtroFechaDesde, fechaHasta: filtroFechaHasta });
               setEventos(Array.isArray(data) ? data : []);
             } else if (estado.estado === 'ERROR') {
               clearInterval(interval);
@@ -137,6 +141,8 @@ export default function Dashboard({ rol }) {
     setFiltroTabla('');
     setFiltroEstado('');
     setFiltroOrigen('');
+    setFiltroFechaDesde('');
+    setFiltroFechaHasta('');
   };
 
   //Funcion para exportar CSV
@@ -174,10 +180,10 @@ export default function Dashboard({ rol }) {
         const diffMin = item.ultima
           ? Math.round((Date.now() - new Date(item.ultima).getTime()) / 60000)
           : 0;
-          let etiqueta;
-          if(diffMin < 60) etiqueta = `${diffMin} min`;
-          else if (diffMin < 1440) etiqueta = `${Math.round(diffMin / 60)} h`;
-          else etiqueta = `${Math.round(diffMin / 1440)} d`;
+        let etiqueta;
+        if (diffMin < 60) etiqueta = `${diffMin} min`;
+        else if (diffMin < 1440) etiqueta = `${Math.round(diffMin / 60)} h`;
+        else etiqueta = `${Math.round(diffMin / 1440)} d`;
         return {
           tabla: item.tabla,
           direccion: item.direccion,
@@ -231,15 +237,15 @@ export default function Dashboard({ rol }) {
                   : [{ dia: '--', eventos: 0, errores: 0 }]
               }>
                 <CartesianGrid strokeDasharray="3 3" />
-                <XAxis 
-                  dataKey="dia" 
+                <XAxis
+                  dataKey="dia"
                   tickFormatter={(valor) => {
-                      if (valor === '--') return '--';
-                      const [anio, mes, dia] = valor.split('-');
-                      const meses = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
-                      return `${dia} ${meses[parseInt(mes) - 1]}`;
+                    if (valor === '--') return '--';
+                    const [anio, mes, dia] = valor.split('-');
+                    const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+                    return `${dia} ${meses[parseInt(mes) - 1]}`;
                   }}
-              />
+                />
                 <Tooltip />
                 <Line type="monotone" dataKey="eventos" stroke="#3b82f6" name="Eventos OK" />
                 <Line type="monotone" dataKey="errores" stroke="#ef4444" name="Errores" />
@@ -379,6 +385,25 @@ export default function Dashboard({ rol }) {
                   <option value="ORACLE">ORACLE</option>
                   <option value="MYSQL">MYSQL</option>
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Desde</label>
+                <input
+                  type="date"
+                  value={filtroFechaDesde}
+                  onChange={(e) => setFiltroFechaDesde(e.target.value)}
+                  className="border border-gray-300 rounded px-3 py-1 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Hasta</label>
+                <input
+                  type="date"
+                  value={filtroFechaHasta}
+                  onChange={(e) => setFiltroFechaHasta(e.target.value)}
+                  max={new Date().toISOString().split('T')[0]}
+                  className="border border-gray-300 rounded px-3 py-1 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                />
               </div>
               <button
                 onClick={limpiarFiltros}
