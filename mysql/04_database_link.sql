@@ -1,10 +1,10 @@
 -- revisiones de MySQL para el link de oracle
 -- datos de la conexion:
---   host:      129.146.55.161
+--   host:      <HOST_MYSQL> (no se guarda en el repositorio)
 --   puerto:    3306
 --   base:      flotamax
 --   usuario:   repl_mysql
---   password:  la de repl_mysql en 01_usuarios.sql
+--   password:  la de repl_mysql (en 01_usuarios.local.sql, fuera del repo)
 --   SSL:       obligatorio 
 
 SET NAMES utf8mb4;
