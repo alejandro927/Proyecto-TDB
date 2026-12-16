@@ -47,9 +47,10 @@ scp -i <tu-llave.pem> oracle/07_*.sql oracle/09_*.sql oracle/1*.sql oracle/prueb
 | 13 | `19a`, `19b`, `19c` | RUTASUR, REPLICADOR, RUTASUR | Vista del estado de los jobs para el dashboard |
 | 14 | `pruebas/F0` a `F8` | varios | Pruebas de las políticas, la transacción como unidad, las acciones, la reconciliación y la carga inicial |
 | 15 | `20_procedimientos_negocio.sql` | RUTASUR | Los 4 procedimientos de negocio, con sus reglas |
+| 16 | `21_reglas_negocio.sql` | RUTASUR | Triggers de reglas de negocio, también para lo que llega de MySQL |
 
 **Orden real de instalación:** 07, package de Tiffany, 09, 10, 14, 15, 16, 11,
-12, 13, 17a, 17b, 18, 19a, 19b, 19c, 20. El 11 va después del 14, 15 y 16 porque
+12, 13, 17a, 17b, 18, 19a, 19b, 19c, 20, 21. El 11 va después del 14, 15 y 16 porque
 usa sus tablas.
 
 ---
@@ -1268,6 +1269,49 @@ menos de un minuto, sin correr nada a mano.
 
 **Deshacer:** los `DROP PROCEDURE` del final del archivo. Los datos de la
 prueba se quedan: facturas, detalle y traslados son solo inserción.
+
+---
+
+## Paso 16 — Reglas de negocio con triggers (`21_reglas_negocio.sql`)
+
+**Qué hace:** 10 triggers `trg_reg_<tabla>` que validan las reglas del
+enunciado en **todo** cambio, también en los que aplica REPLICADOR (lo que
+llega de MySQL no pasa por los procedimientos del paso 15). Mismos códigos que
+el 20 (-20201 es R1, -20205 R5…). Si un cambio replicado viola una regla, el
+motor lo registra como conflicto `REGLA_NEGOCIO`, sin reintentos.
+
+- R2 (doble reserva) y R10 (capacidad) consultan su propia tabla, y un trigger
+  de fila no puede hacerlo (ORA-04091, tabla mutante). Esos dos son triggers
+  compuestos: en cada fila anotan qué revisar y la consulta se hace al final de
+  la sentencia.
+- Un traslado anterior a la última ubicación del vehículo (histórico, por
+  ejemplo de la carga inicial) solo valida los datos de la fila.
+- R5 no cuenta las columnas técnicas (`version_registro`,
+  `fecha_ultima_mod_utc`).
+- Doble reserva: el motor decide quién gana y el trigger impide que el ganador
+  entre en la base donde está el perdedor, hasta que el operador cancela al
+  perdedor desde el dashboard. Ninguna base queda con dos reservas cruzadas.
+
+```sql
+-- pausar la replicación mientras se instala (como REPLICADOR)
+EXEC DBMS_SCHEDULER.DISABLE('JOB_ENVIO_1, JOB_ENVIO_2, JOB_RECEPCION_1, JOB_RECEPCION_2');
+-- sesión de RUTASUR
+@/tmp/21_reglas_negocio.sql
+@/tmp/F10_reglas_rutasur.sql
+-- volver a encender (como REPLICADOR)
+EXEC DBMS_SCHEDULER.ENABLE('JOB_ENVIO_1, JOB_ENVIO_2, JOB_RECEPCION_1, JOB_RECEPCION_2');
+```
+
+Resultado del 2026-12-15 (`pruebas/F10`): los 10 triggers `VALID`. Parte A:
+cada regla rechazó su caso (R1, R2, R3 por contrato y por cliente, R4, R5, R7,
+R8, R9 en tres variantes, R10 por ubicación y por sucursal, R11 y R12 en cuatro
+tablas); el traslado histórico y el cambio técnico sobre un contrato cerrado
+pasaron; la bitácora quedó en el mismo evento (183) que al empezar. Parte C:
+los 4 procedimientos siguen funcionando (factura del 9907: 2480.00 + 372.00 =
+2852.00 HNL), cada uno con un solo `id_transaccion`.
+
+**Deshacer:** los `DROP TRIGGER` del final del archivo, o `ALTER TRIGGER ...
+DISABLE` para apagarlos sin borrarlos.
 
 ---
 

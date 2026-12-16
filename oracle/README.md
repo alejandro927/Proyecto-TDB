@@ -44,9 +44,10 @@ La IP pública, la llave SSH y las contraseñas **no** se guardan en el reposito
 | `18_jobs_reconciliacion_acciones.sql` | `REPLICADOR` | `JOB_RECONCILIACION` (cada 10 min) y `JOB_ACCIONES` (cada 30 s), apagados |
 | `19a`, `19b`, `19c` | `RUTASUR`, `REPLICADOR`, `RUTASUR` | Vista `v_estado_jobs` con los jobs de los dos dueños, de solo lectura para `DASHBOARD` |
 | `20_procedimientos_negocio.sql` | `RUTASUR` | `activar_contrato`, `finalizar_contrato`, `trasladar_vehiculo` y `facturar_contrato`: cada uno es una transacción que valida las reglas de negocio |
-| `pruebas/F0` a `F9` | varios | Pruebas de las políticas, la transacción como unidad, las acciones, la reconciliación, la carga inicial y los procedimientos de negocio |
+| `21_reglas_negocio.sql` | `RUTASUR` | Triggers que validan las reglas de negocio en todo cambio, también en los que llegan de MySQL |
+| `pruebas/F0` a `F10` | varios | Pruebas de las políticas, la transacción como unidad, las acciones, la reconciliación, la carga inicial los procedimientos y los triggers de reglas de negocio |
 
-Los pasos 07 a 20, con sus pruebas y el orden de instalación, están en `GUIA_REPLICACION.md`.
+Los pasos 07 a 21, con sus pruebas y el orden de instalación, están en `GUIA_REPLICACION.md`.
 
 ```bash
 export NLS_LANG=AMERICAN_AMERICA.AL32UTF8   # para que las tildes se guarden bien
